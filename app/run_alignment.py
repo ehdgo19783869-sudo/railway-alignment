@@ -1,0 +1,238 @@
+"""철도선형 대안 자동생성 — 실행 파일.
+
+사용법
+  py run_alignment.py config.toml            대안 생성
+  py run_alignment.py --layers 지형도.dxf      도면 레이어·표고 확인
+  py run_alignment.py --kmz 평면도.dxf [EPSG:5186] [--exclude 등고선*]   DXF 도면을 구글어스(KMZ)로
+"""
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+
+from railopt.config import load_config
+from railopt.cost import CostModel
+from railopt.corridor import generate_corridors
+from railopt.criteria import Criteria
+from railopt.engine import Context, evaluate, improve
+from railopt.horizontal import dp_simplify
+from railopt.output_dxf import write_plan, write_profile
+from railopt.output_excel import write_excel
+from railopt.terrain import load_terrain, inspect_layers, log
+
+
+def simplify_keep_via(path, via, tol):
+    """경유점에서 경로를 끊어 구간별로 IP 추출 (경유점이 IP로 남아 선형이 그 근처를 지나도록)."""
+    path = np.asarray(path, float)
+    cut = sorted({int(np.argmin(np.hypot(*(path - np.asarray(p)).T))) for p in via} - {0, len(path) - 1})
+    idx = [0] + cut + [len(path) - 1]
+    parts = []
+    for a, b in zip(idx[:-1], idx[1:]):
+        seg = dp_simplify(path[a:b + 1], tol)
+        parts.append(seg if not parts else seg[1:])
+    return np.vstack(parts)
+
+
+def _out(path):
+    """파일이 열려 있어 저장할 수 없으면 시각을 붙인 새 이름으로."""
+    try:
+        if path.exists():
+            with open(path, "ab"):
+                pass
+        return path
+    except PermissionError:
+        return path.with_name(f"{path.stem}_{datetime.now():%H%M%S}{path.suffix}")
+
+
+def main(argv):
+    if len(argv) >= 2 and argv[0] == "--kmz":
+        # 아무 DXF 도면이나 구글어스로: --kmz 도면.dxf [EPSG:5186] [--exclude 등고선*,표고*]
+        from railopt.dxf2kml import write_kmz_from_dxf
+        rest = argv[1:]
+        exc = []
+        if "--exclude" in rest:
+            i = rest.index("--exclude")
+            exc = [p for p in rest[i + 1].split(",") if p]
+            rest = rest[:i] + rest[i + 2:]
+        crs = next((a for a in rest if a.upper().startswith("EPSG")), "EPSG:5186")
+        for f in [a for a in rest if not a.upper().startswith("EPSG")]:
+            src = Path(f)
+            if src.suffix.lower() == ".dwg":
+                raise SystemExit("[오류] DWG 는 AutoCAD 에서 DXF 로 저장(SAVEAS → DXF)한 뒤 변환하세요.")
+            dst = _out(src.with_suffix(".kmz"))
+            n = write_kmz_from_dxf(src, dst, crs, exclude=exc)
+            log(f"구글어스 파일: {dst}  (객체 {n:,}개, 좌표계 {crs})")
+        return
+    if len(argv) >= 2 and argv[0] == "--layers":
+        for f in argv[1:]:
+            log(f"\n== {f}")
+            inspect_layers(f)
+        return
+    cfg_path = Path(argv[0] if argv else "config.toml")
+    t0 = time.time()
+    cfg = load_config(cfg_path)
+    out_dir = cfg["_base"] / cfg["output"]["folder"]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    crit = Criteria.from_config(cfg["criteria"])
+    cm = CostModel(cfg)
+    for w in cfg["_warnings"]:
+        log(f"[경고] {w}")
+    log(f"[프로젝트] {cfg_path.resolve()}")
+    log(f"[설계기준] {crit.summary()}")
+    sec = cfg["section"]
+    log(f"[단면] 시공기면폭 {cm.Bw:.2f}m" + (" (KR C-02030 자동)" if not float(sec["formation_width"]) else "")
+        + f", {'단선' if int(sec.get('tracks', 2)) == 1 else '복선'}, 비탈 "
+        + (f"KR C-04020 {'고속' if cm.hs else '일반'}철도 쌓기 + KR C-04030 깎기 1:{cm.nc:g}" if cm.std
+           else f"쌓기 1:{cm.nf:g} / 깎기 1:{cm.nc:g}")
+        + f" / 정거장 기울기 ≤ {float(cfg['control'].get('station_max_grade', 2.0)):g}‰"
+        + f", 터널 기울기 ≥ {float(cfg['criteria'].get('tunnel_min_grade', 0)):g}‰")
+
+    log("[1/5] 지형 읽기")
+    dem, ctrl = load_terrain(cfg, out_dir)
+    cc = cfg["control"]
+    if cc["start"]:
+        ctrl["start"] = list(map(float, cc["start"]))
+    if cc["end"]:
+        ctrl["end"] = list(map(float, cc["end"]))
+    if cc["via"]:
+        ctrl["via"] = [list(map(float, p)) for p in cc["via"]]
+    ctrl.setdefault("stations", [])
+    if cc["stations"]:
+        ctrl["stations"] = [{"name": d["name"], "xy": [float(d["x"]), float(d["y"])]} for d in cc["stations"]]
+    if cc["stations_as_via"] and ctrl["start"] and ctrl["end"]:
+        for st in ctrl["stations"]:      # 정거장은 반드시 지나도록 경유점에 추가 (시·종점 근처 제외)
+            p = st["xy"]
+            if min(np.hypot(p[0] - q[0], p[1] - q[1]) for q in (ctrl["start"], ctrl["end"])) > 300:
+                ctrl["via"].append(list(p))
+    if not ctrl["start"] or not ctrl["end"]:
+        raise SystemExit(f"[오류] 시점/종점이 없습니다. 도면에 '{cc['layer_start']}', '{cc['layer_end']}' 레이어로 "
+                         "점(POINT) 또는 원(CIRCLE)을 그리거나 config.toml 의 start/end 에 좌표를 넣으세요.")
+    if ctrl["via"]:   # 경유점은 시점→종점 방향 순서로 정렬
+        a, b = np.array(ctrl["start"]), np.array(ctrl["end"])
+        d = (b - a) / np.linalg.norm(b - a)
+        ctrl["via"].sort(key=lambda p: float((np.array(p) - a) @ d))
+    for k in ("start", "end"):
+        if not dem.is_valid(*ctrl[k]):
+            ex = dem.extent
+            raise SystemExit(
+                f"[오류] {'시점' if k == 'start' else '종점'} 좌표 ({ctrl[k][0]:,.1f}, {ctrl[k][1]:,.1f}) 가 "
+                f"지형자료(등고선·표고점)가 덮는 범위 밖입니다.\n"
+                f"       지형자료 범위: X {ex[0]:,.0f}~{ex[2]:,.0f}, Y {ex[1]:,.0f}~{ex[3]:,.0f}\n"
+                f"       → 주변 도엽을 추가하거나, 평탄지라 등고선이 없으면 표고점 레이어를 [입력] 탭에 포함하세요.")
+    ex = dem.extent
+    log(f"  DEM 범위 X {ex[0]:,.0f}~{ex[2]:,.0f}, Y {ex[1]:,.0f}~{ex[3]:,.0f}, 표고 {dem.Z.min():.1f}~{dem.Z.max():.1f}m")
+    log(f"  회피구역 {len(ctrl['avoid'])}개, 주의구역 {len(ctrl['caution'])}개, 경유점 {len(ctrl['via'])}개, "
+        f"정거장 {len(ctrl['stations'])}개" + (f" ({', '.join(s['name'] for s in ctrl['stations'])})"
+                                            if ctrl["stations"] else ""))
+
+    log("[2/5] 회랑 탐색 (최소비용경로)")
+    corridors, cg = generate_corridors(dem, ctrl, crit, cfg)
+    D = float(np.linalg.norm(np.array(ctrl["end"]) - np.array(ctrl["start"])))
+    tol = float(cfg["search"]["simplify_tol"]) or max(3 * cg.res, D / 60.0)
+    ctx = Context(dem, ctrl, crit, cm, cfg, e_max=tol * 1.5)
+    buf = float(cfg["search"]["diversity_buffer"]) or max(3 * cg.res, 0.06 * D)
+
+    log("[3/5] 평면·종단 선형 구성 및 최적화")
+    results = []
+    for name, path in corridors:
+        log(f"  ▶ {name}")
+        # 초기 IP: 회피구역을 침범하면 허용오차를 줄여 다시 추출
+        best0 = None
+        for f in (1.0, 0.5, 0.25, 0.12):
+            cand = simplify_keep_via(path, ctrl["via"], tol * f)
+            ctx.e_max = tol * f * 1.5
+            r0 = evaluate(cand, ctx)
+            if r0 is not None and (best0 is None or r0.objective < best0[0]):
+                best0 = (r0.objective, cand, ctx.e_max)
+            if r0 is not None and r0.penalty == 0:
+                break
+        if best0 is None:
+            log("    [경고] 평면선형 구성 실패로 제외합니다.")
+            continue
+        _, ips, ctx.e_max = best0
+        if cfg["optimize"]["enabled"]:
+            ips = improve(ips, ctx, step0=2 * cg.res, step_min=cg.res / 2,
+                          max_evals=int(cfg["optimize"]["max_evals"]), log=log,
+                          corridor=path, max_dev=0.5 * buf)
+        r = evaluate(ips, ctx, name, fine=True)
+        if r is None:
+            log("    [경고] 기준을 만족하는 평면선형을 만들지 못해 제외합니다.")
+            continue
+        r.corridor = path
+        from scipy.spatial import cKDTree
+        for n0, prev in enumerate(results, 1):
+            if np.mean(cKDTree(prev.xy).query(r.xy)[0]) < 0.25 * buf:
+                r.notes.append(f"대안{n0}과 유사")
+        results.append(r)
+        log(f"    연장 {r.q['연장'] / 1000:.3f}km, 곡선 {len(r.align.curves)}개, 터널 {r.q['터널연장']:,.0f}m, "
+            f"교량 {r.q['교량연장']:,.0f}m, 개략공사비 {r.total_cost / 1e8:,.0f}억원"
+            + (f"  ※ {', '.join(r.notes)}" if r.notes else ""))
+    if not results:
+        raise SystemExit("[오류] 생성된 대안이 없습니다.")
+
+    tps_pngs = {}
+    outs = []
+    if cfg["tps"]["enabled"]:
+        log("[4/5] TPS 열차운행 시뮬레이션")
+        from railopt.tps import run_tps
+        from railopt.preview import write_tps_png
+        for n, r in enumerate(results, 1):
+            r.tps = run_tps(r, ctrl, crit, cfg)
+            t = r.tps.totals()
+            log(f"  대안{n} {r.name}: 역 {len(r.tps.stations)}개, TPS {t['tps_min']:.2f}분 / 영업운전 {t['op_min']:.2f}분, "
+                f"표정속도 {t['op_speed']:.2f}km/h, 소비전력 {t['e_net']:,.1f}kWh"
+                + (f"  ※ {', '.join(r.tps.notes)}" if r.tps.notes else ""))
+            png = _out(out_dir / f"TPS_대안{n}.png")
+            write_tps_png(png, r, f"대안{n} {r.name}")
+            tps_pngs[n] = png
+            outs.append(png)
+
+    from railopt.verify import verify_results
+    ck = verify_results(results, ctrl, crit, cm, cfg)
+
+    log("[5/5] 도면·엑셀 출력")
+    f_plan = _out(out_dir / "평면_대안비교.dxf")
+    f_prof = _out(out_dir / "종단_대안비교.dxf")
+    f_xls = _out(out_dir / "대안비교표.xlsx")
+    write_plan(f_plan, results, ctrl, cfg)
+    write_profile(f_prof, results, cfg)
+    write_excel(f_xls, results, crit, cfg, tps_pngs, ck)
+    outs = [f_plan, f_prof, f_xls] + outs
+    if cfg["output"]["preview_png"]:
+        from railopt.preview import write_previews
+        p1, p2 = _out(out_dir / "미리보기_평면.png"), _out(out_dir / "미리보기_종단.png")
+        write_previews(p1, p2, dem, ctrl, results)
+        outs += [p1, p2]
+    if cfg["output"].get("google_earth", True):
+        from railopt.output_kml import write_kmz
+        fk = _out(out_dir / "구글어스_대안비교.kmz")
+        try:
+            write_kmz(fk, f_plan, ctrl, cfg)
+            outs.append(fk)
+        except ValueError as e:
+            log(f"[경고] 구글어스 파일을 만들지 못했습니다: {e}")
+
+    log("\n================ 대안 비교 ================")
+    log(f"{'대안':<16}{'연장(km)':>9}{'터널(m)':>9}{'교량(m)':>9}{'최소R':>7}{'최급‰':>7}{'공사비(억)':>11}")
+    best = min(results, key=lambda r: r.total_cost)
+    for n, r in enumerate(results, 1):
+        rmin = min([c.R for c in r.align.curves], default=0)
+        log(f"{f'대안{n} ' + r.name:<16}{r.q['연장'] / 1000:>9.3f}{r.q['터널연장']:>9,.0f}{r.q['교량연장']:>9,.0f}"
+            f"{rmin:>7,.0f}{np.abs(r.prof.gr).max() * 1000:>7.1f}{r.total_cost / 1e8:>11,.0f}"
+            + ("  ★" if r is best else ""))
+    log(f"\n[자체검증] 오류 {ck.n_err}건, 경고 {ck.n_warn}건"
+        + ("  — 모든 기준 검사 통과" if ck.n_err == 0 else "  — 엑셀 '자체검증' 시트를 확인하세요"))
+    for lv, alt, code, msg in ck.items:
+        log(f"  [{lv}] {alt} {code}: {msg}")
+    log("\n결과 파일:")
+    for f in outs:
+        log(f"  {f}")
+    log(f"완료 ({time.time() - t0:.0f}초)")
+    return {"results": results, "ctrl": ctrl, "crit": crit, "cm": cm, "cfg": cfg, "dem": dem,
+            "outs": outs, "check": ck, "seconds": time.time() - t0}
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

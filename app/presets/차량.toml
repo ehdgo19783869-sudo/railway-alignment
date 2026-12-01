@@ -1,0 +1,81 @@
+# ==========================================================
+#  TPS 차량 프리셋 — 설정창 [TPS 차량] 탭의 목록에 나타납니다.
+#  ※ 아래 값은 계산 확인용 예시입니다. 실제 차량 제원서(견인력 곡선, 주행저항식, 편성 중량)로 바꾸세요.
+#  블록을 복사해서 회사에서 쓰는 차량을 자유롭게 추가할 수 있습니다.
+# ==========================================================
+
+[[preset]]
+name = "EMU-150급 6량 (예시값)"
+[preset.train]
+name = "EMU-150급 6량 (예시값)"
+vmax = 150
+mass_t = 300
+rot_factor = 0.08
+max_tractive_kN = 200
+power_kW = 2600
+davis_A_N = 3000
+davis_B_N_per_kmh = 40
+davis_C_N_per_kmh2 = 0.6
+brake_decel = 0.8
+eta_traction = 0.85
+eta_regen = 0.75
+regen_power_kW = 2000
+aux_kW = 150
+train_length_m = 140
+
+[[preset]]
+name = "EMU-260급 6량 (예시값)"
+[preset.train]
+name = "EMU-260급 6량 (예시값)"
+vmax = 260
+mass_t = 380
+rot_factor = 0.06
+max_tractive_kN = 230
+power_kW = 6000
+davis_A_N = 3500
+davis_B_N_per_kmh = 45
+davis_C_N_per_kmh2 = 0.75
+brake_decel = 0.8
+eta_traction = 0.87
+eta_regen = 0.78
+regen_power_kW = 4000
+aux_kW = 200
+train_length_m = 140
+
+[[preset]]
+name = "광역 전동차 10량 (예시값)"
+[preset.train]
+name = "광역 전동차 10량 (예시값)"
+vmax = 120
+mass_t = 450
+rot_factor = 0.10
+max_tractive_kN = 300
+power_kW = 3200
+davis_A_N = 4000
+davis_B_N_per_kmh = 50
+davis_C_N_per_kmh2 = 0.9
+brake_decel = 0.9
+eta_traction = 0.85
+eta_regen = 0.75
+regen_power_kW = 2500
+aux_kW = 250
+train_length_m = 200
+
+[[preset]]
+name = "전기기관차 화물열차 (예시값)"
+[preset.train]
+name = "전기기관차 화물열차 (예시값)"
+vmax = 120
+mass_t = 1500
+rot_factor = 0.05
+max_tractive_kN = 400
+power_kW = 5000
+davis_A_N = 12000
+davis_B_N_per_kmh = 60
+davis_C_N_per_kmh2 = 1.5
+brake_decel = 0.4
+eta_traction = 0.85
+eta_regen = 0.7
+regen_power_kW = 3000
+aux_kW = 50
+train_length_m = 600

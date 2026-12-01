@@ -1,0 +1,161 @@
+# ============================================================
+#  샘플 프로젝트
+#  설정창(실행기)에서 바꾸거나 메모장으로 직접 고쳐도 됩니다.
+#  경로는 이 파일이 있는 폴더 기준 상대경로 또는 절대경로.
+# ============================================================
+
+# ---- 입력 파일
+[input]
+terrain_files = ["sample.dxf"] # 지형도 파일 — 수치지형도 DXF (여러 도엽·폴더 가능, DWG는 ODA 변환기 필요)
+control_file = ""                            # 제어점 도면 — 시·종점·정거장을 별도 도면에 그렸을 때만
+contour_layers = ["F001711*", "*등고*", "*CONTOUR*"] # 등고선 레이어 — 쉼표로 구분, * 와일드카드 (예: F001711*)
+spot_layers = ["F00272*", "*표고*"]            # 표고점 레이어 — POINT 의 Z 또는 숫자 TEXT
+dem_resolution = 10                          # DEM 격자 간격(m) — 작을수록 정밀·느림 (5~20)
+use_cache = true                             # DEM 캐시 사용 — 같은 도면은 다시 읽지 않음 (도면 수정 시 자동 갱신)
+oda_converter = ""                           # ODA 변환기 경로 — DWG 를 직접 넣을 때 ODAFileConverter.exe
+
+# ---- 제어점·정거장
+[control]
+start = []                                   # 시점 좌표 — 비우면 도면 레이어에서 읽음. 예: 190500, 444300
+end = []                                     # 종점 좌표 — 비우면 도면 레이어에서 읽음
+via = []                                     # 경유점 — 한 줄에 'X, Y' 하나씩
+stations = []                                # 정거장 — 한 줄에 '역명, X, Y' (비우면 도면 레이어에서 읽음)
+stations_as_via = true                       # 정거장 반드시 통과 — 모든 대안이 정거장을 지나도록 강제
+via_tolerance = 50                           # 경유·정거장 허용 이격(m) — 선형이 이 거리 이내로 지나야 함
+station_straight = 200                       # 정거장 직선 길이(m) — 정거장 중심 앞뒤로 확보할 직선 총길이 (승강장+여유). 0이면 곡선간 최소직선 적용
+station_max_grade = 2                        # 정거장 구간 최대 기울기(‰) — KR C-13010: 차량 해결 정거장 2‰, 전동차전용선 10‰, 그 외 8‰ 이하 (정거장 직선 길이 구간에 적용)
+start_level = "ground"                       # 시점 계획고 — ground(지반고) 또는 숫자(m)
+end_level = "ground"                         # 종점 계획고 — ground(지반고) 또는 숫자(m)
+start_name = "시점"                            # 시점 역명 — TPS 표에 표시
+end_name = "종점"                              # 종점 역명
+layer_start = "선형_시점"                        # 시점 레이어 — 도면에서 점/원
+layer_end = "선형_종점"                          # 종점 레이어
+layer_via = "선형_경유"                          # 경유점 레이어
+layer_station = "선형_정거장"                     # 정거장 레이어 — 점/원 + 역명 문자
+layer_avoid = "선형_회피"                        # 회피구역 레이어 — 닫힌 폴리선 — 통과 금지
+layer_caution = "선형_주의"                      # 주의구역 레이어 — 닫힌 폴리선 — 지상 공사비 할증
+caution_factor = 3                           # 주의구역 할증배수 — 터널은 할증 없음
+avoid_tunnel_ok = false                      # 회피구역 터널 통과 허용
+
+# ---- 설계기준
+[criteria]
+design_speed = 150                           # 설계속도(km/h)
+r_min = 0                                    # 최소곡선반경(m) — 0 = 자동 11.8V²/(Cmax+Cdmax)
+r_list = [600, 700, 800, 1000, 1100, 1200, 1500, 2000, 2500, 3000, 4000, 5000, 6000, 8000, 10000] # 사용 곡선반경 목록(m) — 쉼표로 구분. 최소반경 미만은 자동 제외
+max_grade = 25                               # 최급구배(‰)
+cant_max = 160                               # 최대 설정캔트(mm)
+cant_deficiency_max = 100                    # 최대 부족캔트(mm) — 최소반경·곡선 제한속도 계산
+cant_deficiency_design = 60                  # 캔트 산정 부족캔트(mm) — 설정캔트 = 11.8V²/R − 이 값
+transition_coef = 0.008                      # 완화곡선 길이 계수 — L = 계수 × V × C (개략식)
+straight_min = 0                             # 곡선 간 최소 직선(m) — 0 = 0.5V
+vertical_radius = 0                          # 종곡선 반경(m) — 0 = 0.35V²
+vc_grade_diff = 4                            # 종곡선 설치 구배차(‰)
+min_grade_length = 400                       # 구배 최소 길이(m) — = VIP 최소 간격
+vip_merge_grade = 3                          # VIP 병합 구배차(‰) — 클수록 VIP 수 감소
+tunnel_min_grade = 3                         # 터널 내 최소 기울기(‰) — KR C-12010: 자연배수 위해 3‰ 이상
+vip_avoid_transition = true                  # 기울기 변경점을 완화곡선 밖에 — KR C-02030 2.3.2(6): 기울기 변경점은 직선 또는 원곡선 구간에 설치
+
+# ---- 구조물 판정
+[structure]
+bridge_height = 12                           # 교량 판정 성토고(m) — 이 높이 이상 → 교량
+tunnel_depth = 25                            # 터널 판정 절토고(m) — 이 깊이 이상 → 터널
+min_bridge = 30                              # 최소 교량 연장(m) — 이보다 짧으면 토공
+min_tunnel = 150                             # 최소 터널 연장(m) — 이보다 짧으면 깎기
+merge_gap = 100                              # 구조물 연속화 간격(m) — 같은 구조물 사이 토공이 짧으면 연결
+
+# ---- 토공 단면
+[section]
+tracks = 2                                   # 선로 수 — 1 = 단선, 2 = 복선
+electrified = true                           # 전철화 — 150km/h 이하 전철화 구간은 시공기면 편측 4.0m 이상 (KR C-02030)
+formation_width = 0                          # 시공기면폭(m) — 0 = 자동 (KR C-02030 표14 노반폭×2 + 선로중심간격: V≤70 3.8, ≤200 4.0, ≤250 4.3, >250 4.5m)
+slope_standard = "KR"                        # 비탈면 기준 — KR = KR C-04020/04030 표준(쌓기 높이별 1:1.5~2.3 + 소단) / 단일 = 아래 1:n 값 하나로
+embankment_class = "auto"                    # 쌓기 기준 구분 — auto(설계속도 200 초과 → 고속철도) / 일반 / 고속
+fill_slope = 1.8                             # 쌓기 경사 1:n (단일 기준일 때)
+cut_slope = 1.2                              # 깎기 경사(토사) 1:n — KR C-04030 표1: 토사 1:1.0~1.5
+cut_soil_depth = 0                           # 토사층 두께(m) — 0 = 전부 토사로 봄. 값을 넣으면 그 아래는 암 기울기 적용
+cut_rock_slope = 0.7                         # 깎기 경사(암) 1:n — KR C-04030 표2: 리핑암 1:1.0~1.2, 발파암 1:0.3~1.0
+berm_width = 1.5                             # 소단 폭(m) — KR: 1.5m (쌓기 일반 5m·고속 6m마다, 깎기 토사 10m 이상 시 5m·암 20m마다)
+land_margin = 3                              # 용지 여유폭(편측 m)
+shrink_factor = 0.9                          # 토량환산계수 — 깎기→쌓기 유용
+
+# ---- 공사비 단가(원)
+[cost]
+common_per_m = 12000000                      # 궤도·시스템 공통(원/m) — 전 구간 공통
+earthwork_base_per_m = 4000000               # 토공 노반 기본(원/m)
+cut_per_m3 = 15000                           # 깎기(원/m³)
+fill_per_m3 = 8000                           # 쌓기(원/m³)
+spoil_per_m3 = 10000                         # 사토(원/m³)
+borrow_per_m3 = 18000                        # 순성토(원/m³)
+bridge_per_m = 28000000                      # 교량(원/m)
+bridge_height_add_from = 15                  # 교량 높이 할증 시작(m)
+bridge_height_add_per_m = 600000             # 교량 높이 할증(원/m/m)
+tunnel_per_m = 25000000                      # 터널(원/m)
+portal_each = 2000000000                     # 갱구 1개소(원) — 터널당 2개소
+land_per_m2 = 60000                          # 용지(원/m²)
+grade_cost_per_m_permil = 20000              # 구배 운영비 환산(원/m/‰) — 급구배 억제용
+
+# ---- 대안 탐색
+[search]
+grid_cell = 0                                # 탐색 격자(m) — 0 = 자동
+simplify_tol = 0                             # IP 추출 허용오차(m) — 0 = 자동
+diversity_buffer = 0                         # 대안 간 이격 기준(m) — 0 = 자동
+diversity_penalty = 1.5                      # 앞 대안 근처 가중 — 클수록 대안끼리 멀어짐
+
+# 대안별 탐색 성향 (블록 수 = 대안 수)
+[[search.profiles]]
+name = "연장최소형"
+grade_weight = 8
+side_weight = 0.3
+[[search.profiles]]
+name = "지형순응형"
+grade_weight = 40
+side_weight = 1
+[[search.profiles]]
+name = "우회검토형"
+grade_weight = 20
+side_weight = 0.6
+
+# ---- 최적화
+[optimize]
+enabled = true                               # IP 위치 최적화
+max_evals = 200                              # 대안당 평가 횟수 — 늘리면 느리지만 개선 가능
+
+# ---- TPS 운행조건
+[tps]
+enabled = true                               # TPS 실행 — 선형 생성 후 마지막에 실행
+line_speed = 0                               # 선로 최고속도(km/h) — 0 = 설계속도. 곡선부는 캔트로 자동 제한
+dwell_min = 0.5                              # 정차시분(분)
+margin = 8                                   # 영업운전 여유율(%) — TPS × (1+여유율)
+round_min = 0.5                              # 영업운전 올림 단위(분)
+station_max_offset = 300                     # 정거장 인정 거리(m) — 선형에서 이보다 멀면 제외
+curve_resistance = 600                       # 곡선저항 계수 — 계수/R (kgf/t)
+tunnel_factor = 1.3                          # 터널 공기저항 할증 — Davis C항 배수
+step_m = 5                                   # 계산 간격(m)
+
+# ---- TPS 차량
+[tps.train]
+name = "EMU-150급 6량 (예시값)"                   # 차량명
+vmax = 150                                   # 최고속도(km/h)
+mass_t = 300                                 # 열차 중량(t) — 승객 포함
+rot_factor = 0.08                            # 회전부 관성계수
+max_tractive_kN = 200                        # 기동 견인력(kN)
+power_kW = 2600                              # 동륜 출력(kW) — 고속 견인력 = 출력/속도
+davis_A_N = 3000                             # 주행저항 A(N) — R = A + B·v + C·v² (v: km/h)
+davis_B_N_per_kmh = 40                       # 주행저항 B
+davis_C_N_per_kmh2 = 0.6                     # 주행저항 C
+brake_decel = 0.8                            # 상용 감속도(m/s²)
+eta_traction = 0.85                          # 견인 효율 — 전차선→동륜
+eta_regen = 0.75                             # 회생 효율
+regen_power_kW = 2000                        # 최대 회생출력(kW) — 0 = 회생 없음
+aux_kW = 150                                 # 보조전원(kW) — 냉난방 등
+train_length_m = 140                         # 열차 길이(m) — 후미가 제한구간을 벗어난 뒤 가속
+
+# ---- 출력
+[output]
+folder = "결과"                                # 결과 폴더명 — 설정파일 폴더 기준
+drawing_scale = 5000                         # 도면 축척 1: — 문자 크기 계산
+text_mm = 3                                  # 문자 높이(mm)
+profile_vex = 10                             # 종단 수직 과장
+station_interval = 20                        # 측점표 간격(m)
+start_station = 0                            # 시점 측점(m) — 예: 12340 → 12k340
+preview_png = true                           # 미리보기 그림

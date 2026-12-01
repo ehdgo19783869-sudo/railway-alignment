@@ -1,0 +1,62 @@
+# ==========================================================
+#  설계기준 프리셋 — 설정창 [설계기준] 탭의 목록에 나타납니다.
+#  ※ 값은 검토용 예시입니다. 적용 전 철도설계기준(KDS 47 10 15)과 과업지시서로 확인하세요.
+#  ※ 단면(노반폭·비탈·소단), 정거장 기울기, 터널 최소기울기는 KR C 코드(02030·04020·04030·12010·13010)가
+#    기본값으로 적용됩니다 — [토공 단면]·[제어점·정거장]·[설계기준] 탭에서 바꿀 수 있습니다.
+#  블록을 복사해서 회사·과업별 기준을 자유롭게 추가할 수 있습니다.
+#  [preset.criteria] 아래에 설계기준 항목, [preset.section]·[preset.structure]·[preset.cost] 등 다른 섹션도 넣을 수 있습니다.
+#  프리셋에 없는 항목은 바뀌지 않습니다. (r_min = 0, vertical_radius = 0 은 설계속도로 자동 계산)
+# ==========================================================
+
+[[preset]]
+name = "일반철도 120km/h (여객·화물 혼용)"
+[preset.criteria]
+design_speed = 120
+r_min = 0
+max_grade = 25.0
+vc_grade_diff = 4.0
+vertical_radius = 0
+straight_min = 0
+
+[[preset]]
+name = "일반철도 150km/h (여객·화물 혼용)"
+[preset.criteria]
+design_speed = 150
+r_min = 0
+max_grade = 25.0
+vc_grade_diff = 4.0
+vertical_radius = 0
+straight_min = 0
+
+[[preset]]
+name = "일반철도 200km/h (여객·화물 혼용)"
+[preset.criteria]
+design_speed = 200
+r_min = 0
+max_grade = 25.0
+vc_grade_diff = 1.0
+vertical_radius = 0
+straight_min = 0
+
+[[preset]]
+name = "일반철도 250km/h (여객 전용)"
+[preset.criteria]
+design_speed = 250
+r_min = 0
+max_grade = 30.0
+vc_grade_diff = 1.0
+vertical_radius = 0
+straight_min = 0
+
+[[preset]]
+name = "광역철도 120km/h (여객 전용, 단선 시공기면)"
+[preset.criteria]
+design_speed = 120
+r_min = 0
+max_grade = 35.0
+vc_grade_diff = 4.0
+vertical_radius = 0
+straight_min = 0
+[preset.section]
+tracks = 1
+formation_width = 0      # 0 = KR C-02030 표14로 자동 (단선 전철 120km/h → 2×4.0 = 8.0m)
