@@ -25,6 +25,7 @@ DEFAULTS = {
         "layer_avoid": "선형_회피",
         "layer_caution": "선형_주의",
         "layer_station": "선형_정거장",
+        "layer_route": ["선형_노선", "0"],
         "stations": [],
         "stations_as_via": True,
         "via_tolerance": 50.0,

@@ -268,14 +268,47 @@ def _entity_polygon(e):
     return pts if len(pts) >= 3 else None
 
 
+def _entity_line(e):
+    """LINE·열린 폴리선의 꼭짓점 (시점 → 종점, 그린 순서)."""
+    t = e.dxftype()
+    if t == "LINE":
+        s, d = e.dxf.start, e.dxf.end
+        return [(float(s.x), float(s.y)), (float(d.x), float(d.y))]
+    if t == "LWPOLYLINE":
+        if e.closed:
+            return None
+        pts = [(float(p[0]), float(p[1])) for p in e.get_points("xy")]
+    elif t == "POLYLINE":
+        if e.is_closed or not (e.is_2d_polyline or e.is_3d_polyline):
+            return None
+        pts = [(float(v.dxf.location.x), float(v.dxf.location.y)) for v in e.vertices]
+    else:
+        return None
+    return pts if len(pts) >= 2 else None
+
+
+def _route_layers(cc):
+    v = cc.get("layer_route", ["선형_노선", "0"])
+    return [v] if isinstance(v, str) else list(v)
+
+
 def read_controls(docs, cc):
     res = {"start": None, "end": None, "via": [], "avoid": [], "caution": [], "stations": []}
     st_pts, st_txt = [], []
+    route_lays = _route_layers(cc)
+    routes = []          # (레이어 우선순위, -길이, 꼭짓점)
     for doc in docs:
         for e in doc.modelspace():
             try:
                 lay = e.dxf.layer
             except Exception:
+                continue
+            if lay in route_lays:
+                pts = _entity_line(e)
+                if pts:
+                    L = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts[:-1], pts[1:]))
+                    if L > 0:
+                        routes.append((route_lays.index(lay), -L, pts, lay))
                 continue
             if lay == cc.get("layer_station"):
                 t = e.dxftype()
@@ -316,6 +349,15 @@ def read_controls(docs, cc):
             res["stations"].append({"name": name, "xy": p})
     else:
         res["stations"] = [{"name": t, "xy": q} for q, t in st_txt]
+    # 시·종점 점이 없으면 노선 레이어의 선(LINE/폴리선) 양 끝을 사용 (여러 개면 우선 레이어 → 가장 긴 선)
+    if routes and (res["start"] is None or res["end"] is None):
+        _, negL, pts, lay = min(routes, key=lambda r: (r[0], r[1]))
+        if res["start"] is None:
+            res["start"] = list(pts[0])
+        if res["end"] is None:
+            res["end"] = list(pts[-1])
+        res["route_note"] = (f"'{lay}' 레이어의 선(길이 {-negL / 1000:.2f}km) 양 끝을 시·종점으로 사용"
+                             + (f" — 선 {len(routes)}개 중 가장 긴 것" if len(routes) > 1 else ""))
     return res
 
 
@@ -352,7 +394,7 @@ def load_terrain(cfg, cache_dir):
     sig = [[str(f), f.stat().st_size, f.stat().st_mtime] for f in files + files_ctrl]
     sig += [res, ic["contour_layers"], ic["spot_layers"],
             [cc.get(k) for k in ("layer_start", "layer_end", "layer_via", "layer_avoid", "layer_caution",
-                                 "layer_station")]]
+                                 "layer_station")], _route_layers(cc)]
     key = hashlib.md5(json.dumps(sig, ensure_ascii=False).encode()).hexdigest()[:12]
     cache = Path(cache_dir) / f"_dem_{key}.npz"
     if ic.get("use_cache", True) and cache.exists():

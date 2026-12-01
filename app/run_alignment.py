@@ -106,9 +106,14 @@ def main(argv):
             p = st["xy"]
             if min(np.hypot(p[0] - q[0], p[1] - q[1]) for q in (ctrl["start"], ctrl["end"])) > 300:
                 ctrl["via"].append(list(p))
+    if ctrl.get("route_note") and not (cc["start"] and cc["end"]):
+        log(f"  {ctrl['route_note']}")
     if not ctrl["start"] or not ctrl["end"]:
-        raise SystemExit(f"[오류] 시점/종점이 없습니다. 도면에 '{cc['layer_start']}', '{cc['layer_end']}' 레이어로 "
-                         "점(POINT) 또는 원(CIRCLE)을 그리거나 config.toml 의 start/end 에 좌표를 넣으세요.")
+        lays = ", ".join(f"'{x}'" for x in (cc.get("layer_route") or []))
+        raise SystemExit("[오류] 시점/종점을 찾지 못했습니다. 다음 중 하나만 하면 됩니다.\n"
+                         f"  1) 도면에 {lays} 레이어로 시점→종점 방향 선(LINE/폴리선)을 하나 그린다 (가장 쉬움)\n"
+                         f"  2) '{cc['layer_start']}', '{cc['layer_end']}' 레이어에 점이나 원을 그린다\n"
+                         "  3) [제어점·정거장] 탭의 시점·종점 좌표 칸에 X, Y 를 적는다")
     if ctrl["via"]:   # 경유점은 시점→종점 방향 순서로 정렬
         a, b = np.array(ctrl["start"]), np.array(ctrl["end"])
         d = (b - a) / np.linalg.norm(b - a)

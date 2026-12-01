@@ -36,6 +36,8 @@ SECTIONS = [
         F("end_level", "종점 계획고", "level", "ground(지반고) 또는 숫자(m)"),
         F("start_name", "시점 역명", "str", "TPS 표에 표시"),
         F("end_name", "종점 역명", "str", ""),
+        F("layer_route", "노선 선 레이어", "strlist",
+          "이 레이어에 선(LINE/폴리선)을 그으면 양 끝을 시·종점으로 사용 (시·종점 점이 없을 때). 그린 방향 = 시점→종점"),
         F("layer_start", "시점 레이어", "str", "도면에서 점/원"),
         F("layer_end", "종점 레이어", "str", ""),
         F("layer_via", "경유점 레이어", "str", ""),
