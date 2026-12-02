@@ -222,7 +222,7 @@ tr.best td { background: var(--accent-soft); }
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const VERSION = "2026-12-02-0936";
+const VERSION = "2026-12-02-0941";
 const worker = new Worker("worker.js?" + VERSION);
 let INFO = null;            // 설정 항목·기본값·프리셋
 let cfg = null;             // 현재 설정 (엔진 형식)
@@ -517,7 +517,7 @@ $("btnSample").onclick = async () => {
     const r = await call("toml_load", { text: t });
     cfg = r.cfg; loadCfgToTexts(); saveDraft();
     activeTab = 0; renderTabs(); renderForm();
-    addLog("샘플(가상 지형, 약 14×9km)을 채웠습니다. 0 레이어에 노선 선 하나와 정거장 가로선·역명만 그린 도면입니다. ▶ 실행을 누르세요.");
+    addLog("샘플(가상 지형, 약 14×9km)을 채웠습니다. 0 레이어에 노선 선(꺾이는 점 6개 = IP)과 정거장 가로선·역명만 그린 도면입니다. ▶ 실행을 누르세요.");
   } catch (e) { addLog("[오류] 샘플을 불러오지 못했습니다: " + e.message, true); }
   $("btnSample").disabled = false;
 };
