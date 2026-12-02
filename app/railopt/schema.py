@@ -197,6 +197,7 @@ SECTIONS = [
         F("station_interval", "측점표 간격(m)", "float", ""),
         F("start_station", "시점 측점(m)", "float", "예: 12340 → 12k340"),
         F("preview_png", "미리보기 그림", "bool", ""),
+        F("profile_variants", "종단 3안(토공·교량·터널) 비교", "bool", "공사비 최저 대안의 평면선형에 종단 3안을 따로 만들어 그림·엑셀·DXF로 비교"),
         F("google_earth", "구글어스 파일 (KMZ)", "bool", "더블클릭하면 구글어스에서 노선이 계획고 높이로 3D 표시"),
         F("crs", "도면 좌표계", "str",
           "auto = 자동 판정(도면 위치가 남한 육지에 오는 원점, 실행 기록에 위치 표시) / EPSG:5186 중부 / 5185 서부 / 5187 동부 / 5188 동해 / 5179 UTM-K"),

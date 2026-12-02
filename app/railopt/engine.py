@@ -119,7 +119,35 @@ def evaluate(ips, ctx, name="", fine=False):
     return min(res, key=lambda r: r.objective) if res else None
 
 
-def _evaluate_al(al, ctx, name, fine):
+VARIANTS = [("토공형", (1.0, 5.0, 5.0)), ("교량형", (5.0, 1.0, 5.0)), ("터널형", (5.0, 5.0, 1.0))]
+
+
+def profile_variants(r, ctx, bias_k=20.0, free_ends=("토공형", "터널형")):
+    """같은 평면선형에 종단 3안: 토공형·교량형·터널형.
+    종단 최적화 때만 해당 형식 외 단가에 배율을 걸어 그 형식을 우선하게 하고(지형상 불가능한 곳은 그대로),
+    공사비는 실제 단가로 다시 계산한다. free_ends: 그 안에서 시·종점 계획고를 자유로 둘 형식 이름들."""
+    cc = ctx.cfg["control"]
+    k = float(bias_k or 20.0)
+    out = []
+    for nm, b in VARIANTS:
+        b = tuple(1.0 if x == 1.0 else k for x in b)
+        keep = (cc["start_level"], cc["end_level"])
+        if free_ends and nm in free_ends:
+            cc["start_level"] = cc["end_level"] = "free"
+        ctx.road_flat_ok = nm == "토공형"
+        try:
+            v = _evaluate_al(r.align, ctx, nm, True, bias=b)
+        finally:
+            cc["start_level"], cc["end_level"] = keep
+            ctx.road_flat_ok = False
+        v.road_flat = sum(1 for c in v.crossings if c.get("flat_ok"))
+        v.free_ends = bool(free_ends and nm in free_ends)
+        v.corridor = r.corridor
+        out.append(v)
+    return out
+
+
+def _evaluate_al(al, ctx, name, fine, bias=None):
     ds = 10.0 if fine else 25.0
     s, xy = al.sample(ds)
     g = ctx.dem.sample(xy[:, 0], xy[:, 1]).astype(float)
@@ -136,11 +164,14 @@ def _evaluate_al(al, ctx, name, fine):
         mult = np.where(bld, mult * ctx.bfactor, mult)        # 건물을 지상·교량으로 지나면 보상비 할증
     urban = ctx.urban_mask(s, xy)
     cross = []
+    road_ok = getattr(ctx, "road_flat_ok", False)      # 종단 토공형: 도로는 평면 점유(이설) 허용
     for c in crs:
         if c["kind"] == "building":
             continue
         lo = -max(ctx.under, ctx.cm.tunnel_depth) if c["kind"] == "river" else -ctx.under
         c["lo"], c["hi"] = lo, ctx.over
+        if road_ok and c["kind"] == "road":
+            continue
         cross.append((c["sc"], c["zr"], lo, ctx.over, c["width"] + 2 * ctx.cmargin))
     z0 = ctx.level("start_level", g[0])
     z1 = ctx.level("end_level", g[-1])
@@ -158,12 +189,16 @@ def _evaluate_al(al, ctx, name, fine):
               [(c.sta_CS, c.sta_ST) for c in al.curves if c.L > 0]
     vpad = 0.5 * ctx.crit.rv * 2.0 * ctx.crit.max_grade / 1000.0   # 종곡선 반길이 여유 (구배차 최대 = 2×최급구배)
     knot_avoid = [(a - vpad, b + vpad) for a, b in spirals]
-    prof = optimize_profile(s, g, mult, z0, z1, ctx.crit, ctx.cm, ctx.lseg,
+    ctx.cm.bias = bias
+    try:
+        prof = optimize_profile(s, g, mult, z0, z1, ctx.crit, ctx.cm, ctx.lseg,
                             dz=0.25 if fine else 1.0, ds=ds, zones=zones, zone_grade=ctx.station_grade,
                             knot_avoid=knot_avoid if ctx.vip_avoid_tr else None, tunnel_min=ctx.tunnel_min,
                             crossings=cross, urban=urban,
                             stations=[(a_, b_, float(np.interp(a_, s, urban)), zb - za)
                                       for (a_, b_, _), (za, zb) in zip(st_pts, st_zn)])
+    finally:
+        ctx.cm.bias = None
     z = prof.z_at(s)
     # 교차부 처리: 위로 지나면 교량, 아래로 지나면 터널(지하통과). 그 사이(평면교차)는 기준 위반
     forced, n_flat = [], 0
@@ -181,6 +216,9 @@ def _evaluate_al(al, ctx, name, fine):
         elif H <= c["lo"] + 0.01:
             c["how"] = "터널(아래로 통과)"
             forced.append((a, b, T, f"{KIND_NAME[c['kind']]} 하부 통과"))
+        elif road_ok and c["kind"] == "road":
+            c["how"] = "도로 점유(토공 — 도로 이설 필요)"
+            c["flat_ok"] = True
         else:
             c["how"] = "평면교차(기준 위반)"
             n_flat += 1

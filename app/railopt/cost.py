@@ -116,6 +116,7 @@ class CostModel:
         self.c = {k: float(v) for k, v in c.items()
                   if isinstance(v, (int, float)) and not isinstance(v, bool)}
         self.substation = bool(c.get("substation", True))
+        self.bias = None            # 종단 3안: (토공, 교량, 터널) 배율 — 종단 최적화(선호)에만 쓰고 공사비 산출에는 안 씀
         for k, v in (("common_urban_per_m", "common_per_m"), ("earthwork_base_urban_per_m", "earthwork_base_per_m"),
                      ("bridge_urban_per_m", "bridge_per_m"), ("tunnel_urban_per_m", "tunnel_per_m"),
                      ("station_ground_urban_each", "station_ground_each"),
@@ -238,8 +239,9 @@ class CostModel:
                   + c["bridge_height_add_per_m"] * np.clip(h - c["bridge_height_add_from"], 0, None)
                   + (self.Bw + 2 * self.margin) * c["land_per_m2"])
         is_t = -h >= self.tunnel_depth
-        surf = np.where(h >= self.bridge_height, bridge, earth) * mult
-        return np.where(is_t, self._uc("tunnel_per_m", urb), surf) + self._uc("common_per_m", urb)
+        kE, kB, kT = self.bias or (1.0, 1.0, 1.0)
+        surf = np.where(h >= self.bridge_height, bridge * kB, earth * kE) * mult
+        return np.where(is_t, self._uc("tunnel_per_m", urb) * kT, surf) + self._uc("common_per_m", urb)
 
     # ---- 구간 분류
     def classify(self, s, h):

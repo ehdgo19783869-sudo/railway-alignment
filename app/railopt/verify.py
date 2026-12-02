@@ -206,7 +206,7 @@ def verify_results(results, ctrl, crit, cm, cfg):
             ck.err(a, "S2", f"토공+교량+터널 {tot:.0f}m ≠ 연장 {q['연장']:.0f}m")
         h = r.z - r.g
         for c in getattr(r, "crossings", None) or []:
-            if c["kind"] == "building" or "H" not in c:
+            if c["kind"] == "building" or "H" not in c or c.get("flat_ok"):
                 continue
             from .crossing import describe
             k = r.cls[int(np.argmin(np.abs(r.s - c["sc"])))]

@@ -319,6 +319,29 @@ def main(argv):
     from railopt.verify import verify_results
     ck = verify_results(results, ctrl, crit, cm, cfg)
 
+    # ---- 종단 3안: 공사비 최저 대안의 평면선형 하나에 토공형·교량형·터널형 종단
+    variants, vbest = [], min(range(len(results)), key=lambda i: results[i].total_cost)
+    if cfg["output"].get("profile_variants", True):
+        from railopt.engine import profile_variants
+        alt_label = f"대안{vbest + 1} {results[vbest].name}"
+        log(f"[종단 3안] {alt_label} 평면선형으로 토공형·교량형·터널형 종단을 따로 최적화")
+        variants = profile_variants(results[vbest], ctx)
+        vmin = min(v.total_cost for v in variants)
+        for v in variants:
+            keep = (cfg["control"]["start_level"], cfg["control"]["end_level"])
+            if getattr(v, "free_ends", False):          # 이 안은 시·종점 계획고를 자유로 둔 안
+                cfg["control"]["start_level"] = cfg["control"]["end_level"] = "free"
+            try:
+                v.check = verify_results([v], ctrl, crit, cm, cfg)
+            finally:
+                cfg["control"]["start_level"], cfg["control"]["end_level"] = keep
+            sty = ", ".join(f"{t[0]} {t[2]}" for t in getattr(v, "station_types", []))
+            log(f"  {v.name}: 공사비 {v.total_cost / 1e8:,.0f}억원 (토공 {v.cost.get('토공', 0) / 1e8:,.0f}, "
+                f"교량 {v.cost.get('교량', 0) / 1e8:,.0f}, 터널 {v.cost.get('터널', 0) / 1e8:,.0f}, "
+                f"정거장 {v.cost.get('정거장', 0) / 1e8:,.0f}) / 토공 {v.q['토공연장']:,.0f}m, 교량 {v.q['교량연장']:,.0f}m, "
+                f"터널 {v.q['터널연장']:,.0f}m" + (f" / 정거장 {sty}" if sty else "")
+                + f" / 검증 오류 {v.check.n_err}·경고 {v.check.n_warn}" + ("  ★" if v.total_cost <= vmin + 1 else ""))
+
     log("[5/5] 도면·엑셀 출력")
     f_plan = _out(out_dir / "평면_대안비교.dxf")
     f_prof = _out(out_dir / "종단_대안비교.dxf")
@@ -327,14 +350,25 @@ def main(argv):
     write_profile(f_prof, results, cfg)
     write_excel(f_xls, results, crit, cfg, tps_pngs, ck)
     outs = [f_plan, f_prof, f_xls] + outs
+    if variants:
+        from railopt.output_excel import write_variant_sheet
+        write_variant_sheet(f_xls, variants, f"대안{vbest + 1} {results[vbest].name}")
+        f_v = _out(out_dir / "종단_3안비교.dxf")
+        write_profile(f_v, variants, cfg)
+        outs.insert(2, f_v)
     if cfg["output"]["preview_png"]:
         from railopt.preview import write_previews
         p1, p2 = _out(out_dir / "미리보기_평면.png"), _out(out_dir / "미리보기_종단.png")
+        p3 = _out(out_dir / "미리보기_종단_대안비교.png") if (variants and len(results) > 1) else None
         bg = write_previews(p1, p2, dem, ctrl, results, crs=cfg["output"].get("crs"),
-                            base=float(cfg["output"].get("start_station", 0.0)))
+                            base=float(cfg["output"].get("start_station", 0.0)), variants=variants,
+                            alt_label=f"대안{vbest + 1} {results[vbest].name}", prof_alt_png=p3)
         if bg != "위성사진":
-            log("  [안내] 평면 미리보기: 위성사진을 받지 못해(인터넷 연결·좌표계 확인) 음영기복도로 그렸습니다.")
-        outs += [p1, p2]
+            from railopt import preview as _pv
+            log(f"  [경고] 평면 미리보기: 위성사진을 받지 못해 음영기복도로 그렸습니다 — {_pv.SAT_ERR}")
+        else:
+            log("  평면 미리보기: 위성사진 배경")
+        outs += [p1, p2] + ([p3] if p3 else [])
     if cfg["output"].get("google_earth", True) and cfg["output"].get("crs"):
         from railopt.output_kml import write_kmz
         from railopt.terrain import expand_files

@@ -45,34 +45,60 @@ def write_tps_png(path, r, title):
     plt.close(fig)
 
 
+SAT_ERR = ""          # 마지막 위성사진 실패 사유 (로그용)
+
+
+def _http_get(url, timeout=30):
+    if sys.platform == "emscripten":                 # 웹: 브라우저 요청
+        from js import XMLHttpRequest
+        req = XMLHttpRequest.new()
+        req.open("GET", url, False)
+        req.responseType = "arraybuffer"
+        req.send(None)
+        if req.status != 200:
+            raise OSError(f"HTTP {req.status}")
+        return bytes(req.response.to_py())
+    import ssl
+    import urllib.request
+    try:                                             # PC: 시스템 프록시 설정을 그대로 사용
+        with urllib.request.urlopen(url, timeout=timeout) as f:
+            return f.read()
+    except Exception as e:
+        # 회사망 보안장비(SSL 검사)로 인증서 확인이 실패하는 경우: 공개 위성사진이므로 확인 없이 한 번 더
+        if "CERTIFICATE" in str(e).upper() or isinstance(getattr(e, "reason", None), ssl.SSLError):
+            with urllib.request.urlopen(url, timeout=timeout, context=ssl._create_unverified_context()) as f:
+                return f.read()
+        raise
+
+
 def satellite(x0, y0, x1, y1, crs, width=1600):
-    """도면 좌표(TM) 범위의 위성사진 (Esri World Imagery). 받지 못하면 None.
-    PC 는 urllib, 웹(브라우저 안 Python)은 브라우저 요청으로 받는다."""
+    """도면 좌표(TM) 범위의 위성사진 (Esri World Imagery). 받지 못하면 None (사유는 SAT_ERR).
+    서버 2곳 × 크기 2가지로 다시 시도."""
+    global SAT_ERR
+    SAT_ERR = ""
     if not crs or not str(crs).upper().startswith("EPSG:"):
+        SAT_ERR = f"도면 좌표계를 정하지 못함({crs}) — [출력] 탭에서 좌표계를 지정하세요"
         return None
     wkid = str(crs).split(":")[1]
-    w = int(width)
-    h = max(200, min(4000, int(round(w * (y1 - y0) / max(x1 - x0, 1e-9)))))
-    url = ("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export"
-           f"?bbox={x0:.2f},{y0:.2f},{x1:.2f},{y1:.2f}&bboxSR={wkid}&imageSR={wkid}&size={w},{h}&format=png&f=image")
-    try:
-        if sys.platform == "emscripten":
-            from js import XMLHttpRequest
-            req = XMLHttpRequest.new()
-            req.open("GET", url, False)
-            req.responseType = "arraybuffer"
-            req.send(None)
-            if req.status != 200:
-                return None
-            data = bytes(req.response.to_py())
-        else:
-            import urllib.request
-            with urllib.request.urlopen(url, timeout=25) as f:
-                data = f.read()
-        img = plt.imread(io.BytesIO(data), format="png")
-        return img if img.ndim == 3 and img.shape[0] > 10 else None
-    except Exception:
-        return None
+    last = ""
+    for host in ("server.arcgisonline.com", "services.arcgisonline.com"):
+        for w in (int(width), 1000):
+            h = max(200, min(4000, int(round(w * (y1 - y0) / max(x1 - x0, 1e-9)))))
+            url = (f"https://{host}/ArcGIS/rest/services/World_Imagery/MapServer/export"
+                   f"?bbox={x0:.2f},{y0:.2f},{x1:.2f},{y1:.2f}&bboxSR={wkid}&imageSR={wkid}"
+                   f"&size={w},{h}&format=png&f=image")
+            try:
+                data = _http_get(url)
+                if not data.startswith(b"\x89PNG"):
+                    raise ValueError("그림이 아닌 응답: " + data[:120].decode("utf-8", "replace"))
+                img = plt.imread(io.BytesIO(data), format="png")
+                if img.ndim == 3 and img.shape[0] > 10:
+                    return img
+                raise ValueError("빈 그림")
+            except Exception as e:
+                last = f"{host}: {type(e).__name__} {e}"[:200]
+    SAT_ERR = last + " — 인터넷(회사망 차단·프록시) 확인"
+    return None
 
 
 def _hillshade(ax, dem, x0, x1, y0, y1):
@@ -90,8 +116,10 @@ def _hillshade(ax, dem, x0, x1, y0, y1):
     ax.clabel(cs, cs.levels[::5], fontsize=6, fmt="%.0f")
 
 
-def write_previews(plan_png, prof_png, dem, ctrl, results, crs=None, base=0.0):
-    """반환: 평면 배경 ('위성사진' / '음영기복도')."""
+def write_previews(plan_png, prof_png, dem, ctrl, results, crs=None, base=0.0, variants=None, alt_label="",
+                   prof_alt_png=None):
+    """반환: 평면 배경 ('위성사진' / '음영기복도').
+    variants 가 있으면 종단 미리보기는 '평면 1개 + 종단 3안(토공·교량·터널)', 대안 여러 개의 종단은 prof_alt_png 로."""
     from .fmt import sta
     allxy = np.vstack([r.xy for r in results])
     pad = 0.15 * max(np.ptp(allxy[:, 0]), np.ptp(allxy[:, 1]))
@@ -135,13 +163,50 @@ def write_previews(plan_png, prof_png, dem, ctrl, results, crs=None, base=0.0):
     ax.ticklabel_format(useOffset=False, style="plain")
     fig.tight_layout(); fig.savefig(plan_png, dpi=150); plt.close(fig)
 
-    # ---- 종단: 측점 100m 마다, 도로·철도·하천 교차 위치와 지반고(▼)
+    if variants:
+        _profile_png(prof_png, variants, base, variant_titles(variants), alt_label)
+        if prof_alt_png is not None and len(results) > 1:
+            _profile_png(prof_alt_png, results, base, None)
+    else:
+        _profile_png(prof_png, results, base, None)
+    return "위성사진" if sat else "음영기복도"
+
+
+VCOL = {"토공형": "#2ca02c", "교량형": "#1f77b4", "터널형": "#7f3fbf"}
+
+
+def variant_titles(variants):
+    best = min(v.total_cost for v in variants)
+    out = []
+    for v in variants:
+        c = v.cost
+        etc = v.total_cost - sum(c.get(k, 0.0) for k in ("토공", "교량", "터널", "정거장"))
+        sty = ", ".join(f"{t[0]} {t[2]}" for t in getattr(v, "station_types", []))
+        ck = getattr(v, "check", None)
+        d = v.total_cost - best
+        cond = []
+        if getattr(v, "free_ends", False):
+            cond.append(f"시·종점 계획고 자유 (시점 {v.z[0]:.1f}/지반 {v.g[0]:.1f}, 종점 {v.z[-1]:.1f}/지반 {v.g[-1]:.1f})")
+        if getattr(v, "road_flat", 0):
+            cond.append(f"도로 평면 점유 {v.road_flat}곳(이설비 별도)")
+        out.append(f"{v.name}{' ★최저' if d < 1 else f' (+{d / 1e8:,.0f}억)'}" + (f" [{'; '.join(cond)}]" if cond else "") + "\n" + f"공사비 {v.total_cost / 1e8:,.0f}억원 = "
+                   f"토공 {c.get('토공', 0) / 1e8:,.0f} + 교량 {c.get('교량', 0) / 1e8:,.0f} + 터널 {c.get('터널', 0) / 1e8:,.0f}"
+                   f" + 정거장 {c.get('정거장', 0) / 1e8:,.0f} + 용지·궤도·시스템 {etc / 1e8:,.0f}  |  "
+                   f"토공 {v.q['토공연장']:,.0f}m, 교량 {v.q['교량연장']:,.0f}m, 터널 {v.q['터널연장']:,.0f}m"
+                   + (f"  |  정거장: {sty}" if sty else "")
+                   + (f"  |  검증 오류 {ck.n_err}·경고 {ck.n_warn}" if ck is not None else ""))
+    return out
+
+
+def _profile_png(prof_png, results, base, titles, alt_label=""):
+    """종단: 측점 100m 마다, 도로·철도·하천 교차 위치와 지반고(▼)."""
+    from .fmt import sta
     Lmax = max(r.s[-1] for r in results)
     fw = float(np.clip(Lmax / 180.0, 14, 60))
     fig, axs = plt.subplots(len(results), 1, figsize=(fw, 3.8 * len(results)), squeeze=False)
     kname = {"road": "도로", "rail": "철도", "river": "하천"}
     for n, (ax, r) in enumerate(zip(axs[:, 0], results), 1):
-        col = COLS[(n - 1) % len(COLS)]
+        col = VCOL.get(r.name, COLS[(n - 1) % len(COLS)]) if titles else COLS[(n - 1) % len(COLS)]
         s = r.s
         ybot = min(r.g.min(), r.z.min()) - 20
         ytop = max(r.g.max(), r.z.max()) + 15
@@ -162,9 +227,16 @@ def write_previews(plan_png, prof_png, dem, ctrl, results, crs=None, base=0.0):
         ax.set_xticklabels([sta(v, base, dec=0) for v in ticks], rotation=90, fontsize=7)
         ax.set_xlim(0, s[-1]); ax.set_ylim(ybot, ytop)
         ax.set_ylabel("표고(m)")
-        ax.set_title(f"대안{n} {r.name}: 터널 {r.q['터널연장']:,.0f}m, 교량 {r.q['교량연장']:,.0f}m, "
-                     f"최급구배 {np.abs(r.prof.gr).max() * 1000:.1f}‰", fontsize=10, loc="left")
+        if titles:
+            ax.set_title(titles[n - 1].replace("\n", f"  |  최급구배 {np.abs(r.prof.gr).max() * 1000:.1f}‰\n", 1),
+                         fontsize=10, loc="left",
+                         color=col, weight="bold")
+        else:
+            ax.set_title(f"대안{n} {r.name}: 터널 {r.q['터널연장']:,.0f}m, 교량 {r.q['교량연장']:,.0f}m, "
+                         f"최급구배 {np.abs(r.prof.gr).max() * 1000:.1f}‰", fontsize=10, loc="left")
         ax.grid(alpha=0.3)
+    if titles:
+        fig.suptitle(f"종단 3안 비교 — 평면선형 {alt_label} 하나에 토공형·교량형·터널형 종단 (공사비: 예타 단가·ES 보정)",
+                     fontsize=12, x=0.01, ha="left")
     axs[-1, 0].set_xlabel("측점 (100m 간격)  — 회색: 터널, 하늘색: 교량, ▼ 도로·철도·하천 지반고")
     fig.tight_layout(); fig.savefig(prof_png, dpi=130); plt.close(fig)
-    return "위성사진" if sat else "음영기복도"

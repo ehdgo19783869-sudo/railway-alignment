@@ -182,6 +182,7 @@ DEFAULTS = {
         "station_interval": 20.0,
         "start_station": 0.0,
         "preview_png": True,
+        "profile_variants": True,
         "google_earth": True,
         "crs": "auto",
     },

@@ -240,3 +240,62 @@ def write_excel(path, results, crit, cfg, tps_pngs=None, ck=None):
     if ck is not None:
         write_check_sheet(wb, ck)
     wb.save(path)
+
+
+def write_variant_sheet(path, variants, alt_label):
+    """대안비교표.xlsx 에 '종단3안_비교' 시트 추가 — 같은 평면선형의 토공형·교량형·터널형 종단."""
+    from openpyxl import load_workbook
+    wb = load_workbook(path)
+    ws = wb.create_sheet("종단3안_비교", 1)
+    hd = PatternFill("solid", fgColor="DDE7F3")
+    ws.append([f"종단 3안 비교 — 평면선형 {alt_label} (공사비: 예타 세부지침 단가 × ES 보정, 억원)"])
+    ws["A1"].font = Font(bold=True, size=12)
+    ws.append(["항목", "단위"] + [v.name for v in variants])
+    for c in ws[2]:
+        c.font, c.fill = Font(bold=True), hd
+    best = min(v.total_cost for v in variants)
+    rows = [("토공 연장", "m", lambda v: round(v.q["토공연장"])),
+            ("교량 연장", "m", lambda v: round(v.q["교량연장"])),
+            ("터널 연장", "m", lambda v: round(v.q["터널연장"])),
+            ("교량 개소", "개", lambda v: v.q["교량개소"]),
+            ("터널 개소", "개", lambda v: v.q["터널개소"]),
+            ("최급구배", "‰", lambda v: round(float(np.abs(v.prof.gr).max() * 1000), 1)),
+            ("절토량", "m³", lambda v: round(v.q["절토량"])),
+            ("성토량", "m³", lambda v: round(v.q["성토량"]))]
+    keys = []
+    for v in variants:
+        for k in v.cost:
+            if k not in keys:
+                keys.append(k)
+    for k in keys:
+        rows.append((f"공사비-{k}", "억원", lambda v, k=k: round(v.cost.get(k, 0.0) / 1e8, 1)))
+    rows += [("공사비 합계", "억원", lambda v: round(v.total_cost / 1e8, 1)),
+             ("최저안 대비", "억원", lambda v: round((v.total_cost - best) / 1e8, 1)),
+             ("정거장 형식", "", lambda v: ", ".join(f"{t[0]} {t[2]}({t[3]:+.0f}m)" for t in getattr(v, "station_types", []))),
+             ("구조물", "", lambda v: ", ".join(f"{s['name']} {sta(s['s0'], 0, dec=0)}~{sta(s['s1'], 0, dec=0)}"
+                                               for s in v.structures)),
+             ("시·종점 계획고(지반)", "m", lambda v: f"{v.z[0]:.1f}({v.g[0]:.1f}) / {v.z[-1]:.1f}({v.g[-1]:.1f})"
+                                                   + (" — 자유" if getattr(v, "free_ends", False) else " — 설정값")),
+             ("도로 평면 점유(이설 필요)", "곳", lambda v: getattr(v, "road_flat", 0)),
+             ("자체검증", "", lambda v: f"오류 {v.check.n_err} / 경고 {v.check.n_warn}" if getattr(v, "check", None) else "")]
+    for name, unit, f in rows:
+        ws.append([name, unit] + [f(v) for v in variants])
+        if name in ("공사비 합계", "최저안 대비"):
+            for c in ws[ws.max_row]:
+                c.font = Font(bold=True)
+    ws.column_dimensions["A"].width = 26
+    ws.column_dimensions["B"].width = 7
+    for col in "CDE":
+        ws.column_dimensions[col].width = 34
+    for row in ws.iter_rows(min_row=3):
+        for c in row[2:]:
+            c.alignment = Alignment(wrap_text=True, vertical="top")
+    ws.append([])
+    for line in ["※ 토공형·교량형·터널형: 종단 최적화 때 해당 형식 외의 단가에 20배를 걸어 그 형식을 우선합니다.",
+                 "   지형상 불가능한 곳(높은 산은 터널, 도로·하천 횡단은 교량/지하 등)은 형식과 관계없이 정해집니다.",
+                 "   공사비는 세 안 모두 실제 단가(배율 없음)로 다시 계산한 값입니다.",
+                 "※ 교량형은 설정한 시·종점 계획고 그대로, 토공형·터널형은 시·종점 계획고를 자유로 두어 그 형식이 가능한 높이를 찾습니다.",
+                 "※ 토공형은 노선이 도로를 따라가는 구간에서 도로를 평면으로 점유(도로 이설)하는 안입니다 — 도로 이설비는 포함하지 않았습니다.",
+                 "   철도·하천 횡단은 세 안 모두 입체(교량/지하)로 처리합니다."]:
+        ws.append([line])
+    wb.save(path)
