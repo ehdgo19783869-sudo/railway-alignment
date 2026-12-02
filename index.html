@@ -222,7 +222,7 @@ tr.best td { background: var(--accent-soft); }
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const VERSION = "2026-12-02-1505";
+const VERSION = "2026-12-02-1510";
 const worker = new Worker("worker.js?" + VERSION);
 let INFO = null;            // 설정 항목·기본값·프리셋
 let cfg = null;             // 현재 설정 (엔진 형식)
@@ -365,7 +365,7 @@ function presetBox(sec) {
     addLog(`프리셋 적용: ${p.name} (${n}개 항목)`);
   };
   const lab = document.createElement("span");
-  lab.className = "note"; lab.textContent = "프리셋 값은 예시입니다. 실제 기준·제원으로 확인하세요.";
+  lab.className = "note"; lab.textContent = "프리셋을 고르고 [적용]을 누르세요. 차량 3종은 공개 제원 기준이며, 제원서를 받으면 값을 바꾸세요 (presets/차량.toml).";
   box.append(sel, btn, lab);
   return box;
 }
