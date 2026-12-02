@@ -164,15 +164,17 @@ max_evals = 200                              # 대안당 평가 횟수 — 늘�
 enabled = true                               # TPS 실행 — 선형 생성 후 마지막에 실행
 line_speed = 0                               # 선로 최고속도(km/h) — 0 = 설계속도. 곡선부는 캔트로 자동 제한
 dwell_min = 0.5                              # 정차시분(분)
-margin = 8                                   # 영업운전 여유율(%) — TPS × (1+여유율)
-round_min = 0.5                              # 영업운전 올림 단위(분)
+margin = 5                                   # 영업운전 여유율(%) — TPS × (1+여유율) — 보정 여유율 5% 이내 (TPS 보정 기준)
+round_min = 0.5                              # 영업운전 올림 단위(분) — 표준운전시분 구분단위 30초(0.5). 특급 이상·전동차는 15초(0.25) 가능 — 속도정수사정 및 열차설정 규정 제55조
 station_max_offset = 300                     # 정거장 인정 거리(m) — 선형에서 이보다 멀면 제외
 curve_resistance = 700                       # 곡선저항 계수 — 계수/R (kgf/t) — Geo-TPS 기본 700. 완화곡선은 선형 체감
-tunnel_resistance = 1                        # 터널저항(kgf/t) — 복선 1 · 단선 2 (Geo-TPS)
+tunnel_resistance = 1                        # 터널저항(kgf/t) — 복선 1 · 단선 2 (Geo-TPS, 운전이론)
+tunnel_min_length = 500                      # 터널저항 적용 최소 길이(m) — 속도정수사정기준규정: 500m 이상 터널에 일괄 적용
+station_turnout = ""                         # 정거장 분기기(부본선 정차) — 빈칸 = 본선 정차(제한 없음). F8·F10·F12·F15·F18.5·F26·F46 → 25·35·45·55·90·130·170km/h, '12양개' 60km/h (세칙 별표16)
 tunnel_factor = 1                            # 터널 공기저항 할증 — Davis C항 배수 — 터널저항과 중복되므로 보통 1
 equivalent_grade = true                      # 등가 기울기(열차 길이 평균) — 구배·곡선·터널저항을 열차가 걸친 구간 평균으로 적용
 speed_margin = 0                             # 여유속도(km/h) — 제한속도보다 이만큼 낮게 운행 (0 = 제한속도까지)
-downgrade_limits = ""                        # 하기울기 제한속도 — 기울기‰:속도km/h 를 쉼표로 — 예: 15:120, 25:100 (빈칸 = 없음)
+downgrade_limits = ""                        # 하기울기 제한속도 — 기울기‰:속도km/h 를 쉼표로 — 빈칸이면 차량 프리셋 값 사용 (세칙 별표15)
 step_m = 5                                   # 계산 간격(m)
 
 # ---- TPS 차량
@@ -180,12 +182,12 @@ step_m = 5                                   # 계산 간격(m)
 name = "EMU-180 (GTX-A형 8량)"                 # 차량명
 vmax = 180                                   # 최고속도(km/h)
 mass_t = 373                                 # 열차 중량(t) — 승객 포함
-rot_factor = 0.088                           # 회전부 관성계수 — 전동차 0.088 · KTX 0.09 · 기관차 0.10 · 객화차 0.05 (Geo-TPS)
+rot_factor = 0.088                           # 회전부 관성계수 — 부가관성계수: 전동열차 0.088 · 고속열차 0.05 · 일반열차 0.06 (운전이론)
 max_tractive_kN = 280                        # 기동 견인력(kN)
 power_kW = 5930                              # 동륜 출력(kW) — 고속 견인력 = 출력/속도
-davis_A_N = 6037                             # 주행저항 A(N) — R = A + B·v + C·v² (v: km/h)
-davis_B_N_per_kmh = 90.4                     # 주행저항 B
-davis_C_N_per_kmh2 = 0.81                    # 주행저항 C
+davis_A_N = 9139                             # 주행저항 A(N) — R = A + B·v + C·v² (v: km/h)
+davis_B_N_per_kmh = 67.99                    # 주행저항 B
+davis_C_N_per_kmh2 = 0.7538                  # 주행저항 C
 brake_decel = 0.83                           # 상용 감속도(m/s²)
 eta_traction = 0.88                          # 견인 효율 — 전차선→동륜
 eta_regen = 0.8                              # 회생 효율
@@ -194,7 +196,11 @@ aux_kW = 250                                 # 보조전원(kW) — 냉난방 �
 train_length_m = 158.3                       # 열차 길이(m) — 후미가 제한구간을 벗어난 뒤 가속
 motor_ratio = 0.5                            # 동력차 중량 비율 — 점착 견인력 = μ(v)×비율×중량×g (Curtius-Kniffler). 0 = 검토 안 함
 accel_max = 0.69                             # 가속도 상한(m/s²) — 0 = 제한 없음 (예: 전동차 3.0km/h/s = 0.83)
-start_resistance = 3                         # 출발저항(kgf/t) — 정지~5km/h 에서만 적용
+start_resistance = 3                         # 출발저항(kgf/t) — 정지~3km/h 에서만 적용 (운전이론)
+jerk_max = 0.8                               # 저크 한계(m/s³) — 0 = 제한 없음. 운전이론 0.8 이하
+traction_curve = ""                          # 견인력 곡선(km/h:kN) — 예: 0:210, 60:210, 300:102.7 — 있으면 기동 견인력·출력 대신 사용 (TPS 차량 파일)
+brake_curve = ""                             # 전기제동력 곡선(km/h:kN) — 회생제동 한도. 비우면 최대 회생출력 사용
+downgrade_limits = "5:150, 12.5:130, 15:110, 20:95, 30:85" # 하기울기 제한속도(차량) — ‰:km/h — 전동열차·EMU: 5:150, 12.5:130, 15:110, 20:95, 30:85 (세칙 별표15). KTX·ATP 운행은 빈칸
 
 # ---- 출력
 [output]
