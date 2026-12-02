@@ -105,6 +105,10 @@ DEFAULTS = {
         "portal_each": 2_000_000_000,
         "land_per_m2": 60_000,
         "grade_cost_per_m_permil": 20_000,
+        "station_ground_each": 15_000_000_000,
+        "station_elevated_each": 30_000_000_000,
+        "station_underground_each": 70_000_000_000,
+        "station_type_height": 5.0,
     },
     "search": {
         "grid_cell": 0.0,

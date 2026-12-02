@@ -46,6 +46,7 @@ def _side_table(H, bands, slopes, berm_at, berm_w, omit_base=0.0):
 class CostModel:
     def __init__(self, cfg):
         sec, c, st = cfg["section"], cfg["cost"], cfg["structure"]
+        self.station_h = float(c.get("station_type_height", 5.0))
         V = float(cfg["criteria"]["design_speed"])
         tracks = int(sec.get("tracks", 2))
         self.Bw = float(sec["formation_width"]) or formation_width(V, tracks, bool(sec.get("electrified", True)))

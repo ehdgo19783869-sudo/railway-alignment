@@ -71,7 +71,10 @@ class Context:
             self.feats = Features(f, dem)
 
     def level(self, key, ground):
+        """계획고: 숫자 / 'ground'(지반고) / 'free'(자유 — 종단 최적화가 정함, None)."""
         v = self.cfg["control"][key]
+        if isinstance(v, str) and v.strip().lower() in ("free", "자유"):
+            return None
         return ground if (isinstance(v, str) or v is None) else float(v)
 
     def _inside(self, paths, xy):
@@ -128,6 +131,12 @@ def _evaluate_al(al, ctx, name, fine):
     s1 = np.arange(0, al.length, 1.0)
     xy1 = al.xy_at(s1)
     zones = station_zones(al, s1, xy1, ctx)
+    st_pts = []                                     # 정거장 중심 (측점, 지반고, 이름)
+    half = max(ctx.station_straight, 1.0) / 2
+    for st in ctx.ctrl.get("stations", []):
+        zz = zone_of(st, al, s1, xy1, half, ctx.station_offset)
+        if zz:
+            st_pts.append((zz[2], float(np.interp(zz[2], s, g)), st.get("name", "")))
     spirals = [(c.sta_TS, c.sta_SC) for c in al.curves if c.L > 0] + \
               [(c.sta_CS, c.sta_ST) for c in al.curves if c.L > 0]
     vpad = 0.5 * ctx.crit.rv * 2.0 * ctx.crit.max_grade / 1000.0   # 종곡선 반길이 여유 (구배차 최대 = 2×최급구배)
@@ -135,7 +144,7 @@ def _evaluate_al(al, ctx, name, fine):
     prof = optimize_profile(s, g, mult, z0, z1, ctx.crit, ctx.cm, ctx.lseg,
                             dz=0.25 if fine else 1.0, ds=ds, zones=zones, zone_grade=ctx.station_grade,
                             knot_avoid=knot_avoid if ctx.vip_avoid_tr else None, tunnel_min=ctx.tunnel_min,
-                            crossings=cross)
+                            crossings=cross, stations=[(a_, b_) for a_, b_, _ in st_pts])
     z = prof.z_at(s)
     # 교차부 처리: 위로 지나면 교량, 아래로 지나면 터널(지하통과). 그 사이(평면교차)는 기준 위반
     forced, n_flat = [], 0
@@ -157,6 +166,17 @@ def _evaluate_al(al, ctx, name, fine):
             c["how"] = "평면교차(기준 위반)"
             n_flat += 1
     cls, q, cost, structures = ctx.cm.evaluate(s, g, z, mult, forced=forced)
+    # 정거장 형식(지상·고가·지하)과 공사비
+    c_ = ctx.cm.c
+    st_types, st_cost = [], 0.0
+    for sc, zgs, nm in st_pts:
+        H = float(prof.z_at(np.array([sc]))[0]) - zgs
+        kind = "고가" if H >= ctx.cm.station_h else ("지하" if H <= -ctx.cm.station_h else "지상")
+        st_cost += c_[{"고가": "station_elevated_each", "지하": "station_underground_each",
+                       "지상": "station_ground_each"}[kind]]
+        st_types.append((nm, sc, kind, H))
+    if st_pts:
+        cost["정거장"] = st_cost
     w = np.gradient(s)
     # 회피구역은 1m 간격으로 정밀 검사 (자체검증과 같은 기준 — 짧은 침범도 놓치지 않도록)
     av1 = ctx._inside(ctx.avoid, xy1) if ctx.avoid else np.zeros(len(s1), bool)
@@ -189,6 +209,7 @@ def _evaluate_al(al, ctx, name, fine):
         pen += extra
     r = Result(name, al, s, xy, g, z, cls, prof, q, cost, structures, pen, notes)
     r.crossings = crs
+    r.station_types = st_types
     return r
 
 

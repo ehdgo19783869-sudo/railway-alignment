@@ -143,7 +143,7 @@ def _overlap(a, b, zones):
 
 
 def optimize_profile(s, g, mult, z0, z1, crit, cm, lseg, dz, ds, zones=None, zone_grade=None,
-                     knot_avoid=None, tunnel_min=0.0, crossings=None):
+                     knot_avoid=None, tunnel_min=0.0, crossings=None, stations=None):
     """zones: 정거장 구간 [(s0,s1)] — 기울기 ≤ zone_grade(‰).  knot_avoid: 완화곡선 구간 — VIP 두지 않음.
     tunnel_min: 터널(깎기 ≥ 터널 판정 깊이) 구간 최소 기울기(‰).
     crossings: 교차부 [(측점, 지물 지반고, 금지 하한 lo, 금지 상한 hi, 폭)] — 계획고−지반고 가 (lo, hi) 이면 안 됨
@@ -161,14 +161,21 @@ def optimize_profile(s, g, mult, z0, z1, crit, cm, lseg, dz, ds, zones=None, zon
     tmin = (tunnel_min or 0.0) / 1000.0
     gc = cm.c["grade_cost_per_m_permil"]
     # 탐색 표고 범위: 지반 + 시·종점 계획고를 모두 포함 (계획고를 지반과 크게 다르게 지정해도 안전)
-    lo = min(float(g.min()), z0, z1) - 2 * cm.tunnel_depth - 20
-    hi = max(float(g.max()), z0, z1) + 2 * cm.bridge_height + 20
+    free0, free1 = z0 is None, z1 is None          # 계획고 '자유': 최적화가 정함
+    if free0:
+        z0 = float(g[0])
+    zref1 = float(g[-1]) if free1 else z1
+    lo = min(float(g.min()), z0, zref1) - 2 * cm.tunnel_depth - 20
+    hi = max(float(g.max()), z0, zref1) + 2 * cm.bridge_height + 20
     n_lo = int(math.ceil((z0 - lo) / dz))
     n_hi = int(math.ceil((hi - z0) / dz))
     levels = z0 + dz * np.arange(-n_lo, n_hi + 1)
     M = len(levels)
     cost = np.full(M, np.inf)
-    cost[n_lo] = 0.0
+    if free0:
+        cost[:] = 0.0
+    else:
+        cost[n_lo] = 0.0
     back = np.full((K, M), -1, np.int32)
     for k in range(K):
         a, b = knots[k], knots[k + 1]
@@ -191,6 +198,13 @@ def optimize_profile(s, g, mult, z0, z1, crit, cm, lseg, dz, ds, zones=None, zon
         ov = _overlap(a, b, zones)
         if ov > 0:
             C += (PEN_ZONE * ov * (grade > zg + 1e-9))[None, :]
+        for sc, zgs in (stations or []):               # 정거장 형식별 공사비 (지상·고가·지하)
+            if a <= sc < b or (k == K - 1 and sc == b):
+                tc = (sc - a) / Lk
+                Hs = levels[ai][:, None] + (offs * dz)[None, :] * tc - zgs
+                ht, cc_ = cm.station_h, cm.c
+                C += np.where(Hs >= ht, cc_["station_elevated_each"],
+                              np.where(Hs <= -ht, cc_["station_underground_each"], cc_["station_ground_each"]))
         for sc, zr, lo, hi, wcr in (crossings or []):
             if a <= sc < b or (k == K - 1 and sc == b):
                 tc = (sc - a) / Lk
@@ -213,7 +227,11 @@ def optimize_profile(s, g, mult, z0, z1, crit, cm, lseg, dz, ds, zones=None, zon
         arg = np.full(M, -1, np.int32)
         arg[d[hit]] = src[hit]
         cost, back[k] = new, arg
-    j_end = int(np.clip(round((z1 - levels[0]) / dz), 0, M - 1))
+    if free1:
+        j_end = int(np.argmin(cost))
+        z1 = float(levels[j_end])
+    else:
+        j_end = int(np.clip(round((z1 - levels[0]) / dz), 0, M - 1))
     feasible = bool(np.isfinite(cost[j_end]))
     if not feasible:
         fin = np.nonzero(np.isfinite(cost))[0]
@@ -223,7 +241,8 @@ def optimize_profile(s, g, mult, z0, z1, crit, cm, lseg, dz, ds, zones=None, zon
     for k in range(K - 1, -1, -1):
         idx[k] = back[k][idx[k + 1]]
     zk = levels[idx].astype(float)
-    zk[0] = z0
+    if not free0:
+        zk[0] = z0
     if feasible:
         g_end = abs(z1 - zk[-2]) / (knots[-1] - knots[-2])
         # 종점 계획고를 격자값에서 정확한 값으로 맞출 때, 정거장 구간 기울기 기준을 넘게 되면 맞추지 않음 (차이 ≤ dz/2)

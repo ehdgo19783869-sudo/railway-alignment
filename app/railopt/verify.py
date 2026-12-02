@@ -128,11 +128,12 @@ def verify_results(results, ctrl, crit, cm, cfg):
         zz = pr.z_at(np.arange(0, al.length, 1.0))
         if len(zz) > 2 and np.abs(np.diff(zz)).max() > Gm * 1.0 + 1e-6:
             ck.err(a, "V5", "계획고가 1m 사이 최급구배 이상 변함 (종곡선 오류)")
+        _free = lambda v: isinstance(v, str) and v.strip().lower() in ("free", "자유")
         z0e = float(cc["start_level"]) if not isinstance(cc["start_level"], str) else float(r.g[0])
-        if abs(r.z[0] - z0e) > 1e-6:
+        if not _free(cc["start_level"]) and abs(r.z[0] - z0e) > 1e-6:
             ck.err(a, "V3", f"시점 계획고 {r.z[0]:.2f} ≠ {z0e:.2f}")
         z1e = float(cc["end_level"]) if not isinstance(cc["end_level"], str) else float(r.g[-1])
-        if abs(r.z[-1] - z1e) > 0.5 + 1e-6 and pr.feasible:
+        if not _free(cc["end_level"]) and abs(r.z[-1] - z1e) > 0.5 + 1e-6 and pr.feasible:
             ck.err(a, "V3", f"종점 계획고 {r.z[-1]:.2f} ≠ {z1e:.2f}")
         # ---------------- 설계기준 (KR C-13010 / C-12010 / C-02030)
         s1 = np.arange(0, al.length, 1.0)

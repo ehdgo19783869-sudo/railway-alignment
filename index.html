@@ -222,7 +222,7 @@ tr.best td { background: var(--accent-soft); }
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const VERSION = "2026-12-02-1054";
+const VERSION = "2026-12-02-1114";
 const worker = new Worker("worker.js?" + VERSION);
 let INFO = null;            // 설정 항목·기본값·프리셋
 let cfg = null;             // 현재 설정 (엔진 형식)
@@ -298,7 +298,7 @@ function fromText(kind, t) {
     case "str": case "file": return String(t).trim();
     case "float": return num(t);
     case "int": return Math.trunc(num(t));
-    case "level": { const s = String(t).trim(); return ["", "ground", "지반", "지반고"].includes(s.toLowerCase()) ? "ground" : num(s); }
+    case "level": { const s = String(t).trim(); if (["free", "자유"].includes(s.toLowerCase())) return "free"; return ["", "ground", "지반", "지반고"].includes(s.toLowerCase()) ? "ground" : num(s); }
     case "strlist": return String(t).split(",").map((s) => s.trim()).filter(Boolean);
     case "floatlist": return String(t).replace(/\s/g, "").split(",").filter(Boolean).map(num);
   }
