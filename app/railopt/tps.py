@@ -1,7 +1,14 @@
 """5단계: TPS (열차운행 시뮬레이션) — 역간 최단 운전시분, 에너지(입력·회생), 영업운전시분.
 
-운전 방식: 최대 가속 → 제한속도 정속 → 상용 감속 (타행 없음, 계획 단계 최단시분)
-열차 저항: 주행저항(Davis A + B·v + C·v², 터널 내 C 할증) + 구배저항 + 곡선저항(계수/R kgf/t)
+운전 방식: 최대 가속 → 제한속도(− 여유속도) 정속 → 상용 감속 (타행 없음, 계획 단계 최단시분)
+열차 저항 (Geo-TPS 사용자 매뉴얼 방식 참고):
+  주행저항 Davis A + B·v + C·v² (터널 내 C 할증 선택)
+  + 출발저항 (정지 직후 저속에서만, kgf/t)
+  + 구배저항 (‰ = kgf/t)  + 곡선저항 (계수/R kgf/t, 기본 700/R, 완화곡선은 선형 체감)
+  + 터널저항 (kgf/t, 복선 1 · 단선 2)
+  구배·곡선·터널 저항은 열차 길이에 걸친 평균(등가 기울기)으로 적용 — 열차 질량이 길이 방향으로 분포.
+견인력: min(기동 견인력, 출력/속도, 점착 견인력 μ(v)·동력차 중량·g), 가속도 상한 선택.
+제한속도: 선로·차량 최고속도, 곡선(캔트), 하기울기 제한속도, 열차 길이(후미 통과까지 유지).
 """
 import math
 from dataclasses import dataclass, field
@@ -28,14 +35,25 @@ class Train:
     regen_power_kW: float
     aux_kW: float
     train_length_m: float = 140.0
+    motor_ratio: float = 0.5          # 동력차(구동축) 중량 비율 — 점착 견인력 한도, 0 = 점착 검토 안 함
+    accel_max: float = 0.0            # 가속도 상한 (m/s²), 0 = 제한 없음
+    start_resistance: float = 3.0     # 출발저항 (kgf/t) — 정지~5km/h 에서 선형 감소
 
     @classmethod
     def from_config(cls, d):
-        return cls(**{k: (v if k == "name" else float(v)) for k, v in d.items()})
+        names = set(cls.__dataclass_fields__)
+        return cls(**{k: (v if k == "name" else float(v)) for k, v in d.items() if k in names})
+
+    def adhesion(self, v):
+        """점착계수 μ (Curtius-Kniffler, 건조 레일) — v: m/s"""
+        return 0.161 + 7.5 / (v * 3.6 + 44.0)
 
     def traction(self, v):
-        """최대 견인력 (N), v: m/s"""
-        return min(self.max_tractive_kN * 1000.0, self.power_kW * 1000.0 / max(v, 0.1))
+        """최대 견인력 (N), v: m/s — 기동 견인력·출력 한도·점착 한도 중 최솟값"""
+        f = min(self.max_tractive_kN * 1000.0, self.power_kW * 1000.0 / max(v, 0.1))
+        if self.motor_ratio > 0:
+            f = min(f, self.adhesion(v) * self.motor_ratio * self.mass_t * 1000.0 * G)
+        return f
 
 
 @dataclass
@@ -84,6 +102,7 @@ class TPSResult:
     margin: float = 0.0       # 영업운전 여유율 %
     round_min: float = 0.5
     vlim_train: np.ndarray = None   # 열차 길이 반영 제한속도 (선두 위치 기준)
+    cond: str = ""                  # 적용 조건 요약 (엑셀 표시용)
 
     def totals(self):
         segs = self.segments
@@ -106,6 +125,27 @@ def train_length_limit(s, vlim, Lt):
     w = max(1, int(round(Lt / ds)) + 1)
     pad = np.concatenate([np.full(w - 1, vlim[0]), vlim])
     return np.lib.stride_tricks.sliding_window_view(pad, w).min(axis=1)
+
+
+def train_average(s, x, Lt):
+    """선두 위치 s 에서 열차가 걸친 [s−열차길이, s] 구간의 x 평균 (등가 기울기·곡선·터널 저항용)."""
+    if Lt <= 0:
+        return np.asarray(x, float).copy()
+    ds = float(s[1] - s[0])
+    w = max(1, int(round(Lt / ds)) + 1)
+    pad = np.concatenate([np.full(w - 1, x[0]), x])
+    c = np.concatenate([[0.0], np.cumsum(pad)])
+    return (c[w:] - c[:-w]) / w
+
+
+def parse_downgrade(txt):
+    """'15:120, 25:100' → [(15, 120), (25, 100)] (하기울기 ‰ 이상에서 제한속도 km/h)"""
+    out = []
+    for part in str(txt or "").replace(";", ",").split(","):
+        if ":" in part:
+            g, v = part.split(":", 1)
+            out.append((abs(float(g)), float(v)))
+    return sorted(out)
 
 
 def _station_list(r, ctrl, tc, cc):
@@ -154,15 +194,28 @@ def run_tps(r, ctrl, crit, cfg):
     # 선로 조건
     z = np.interp(s, r.s, r.z)
     grade = np.gradient(z, s) * 1000.0                       # ‰
-    Rr = np.full(len(s), np.inf)
+    invR = np.zeros(len(s))                                   # 1/R — 완화곡선 구간은 선형 체감
     line_v = float(tc["line_speed"]) or crit.V
     vlim = np.full(len(s), min(tr.vmax, line_v))
     cdmax = float(cfg["criteria"]["cant_deficiency_max"])
     for c in r.align.curves:
         m = (s >= c.sta_TS) & (s <= c.sta_ST)
-        Rr[m] = c.R
+        ss = s[m]
+        k = np.ones(len(ss))
+        if c.sta_SC > c.sta_TS:
+            k = np.minimum(k, np.clip((ss - c.sta_TS) / (c.sta_SC - c.sta_TS), 0, 1))
+        if c.sta_ST > c.sta_CS:
+            k = np.minimum(k, np.clip((c.sta_ST - ss) / (c.sta_ST - c.sta_CS), 0, 1))
+        invR[m] = np.maximum(invR[m], k / c.R)
         vc = math.floor(math.sqrt((crit.cant(c.R) + cdmax) * c.R / 11.8) / 5.0) * 5.0
         vlim[m] = np.minimum(vlim[m], vc)
+    dg = parse_downgrade(tc.get("downgrade_limits", ""))      # 하기울기 제한속도
+    for gth, vv in dg:
+        md = grade <= -gth + 1e-9
+        vlim[md] = np.minimum(vlim[md], vv)
+    vm_ = float(tc.get("speed_margin", 0.0))                  # 여유속도: 제한속도보다 이만큼 낮게
+    if vm_ > 0:
+        vlim = np.maximum(vlim - vm_, 5.0)
     vlim_line = vlim.copy()
     vlim = train_length_limit(s, vlim, tr.train_length_m)
     tunnel = np.interp(s, r.s, (r.cls == 2).astype(float)) > 0.5
@@ -170,11 +223,22 @@ def run_tps(r, ctrl, crit, cfg):
     me = m_kg * (1 + tr.rot_factor)
     Cfac = np.where(tunnel, float(tc["tunnel_factor"]), 1.0)
     curve_k = float(tc["curve_resistance"])
-    fixed = m_kg * G * grade / 1000.0 + tr.mass_t * G * curve_k / Rr     # 구배·곡선저항 (N)
+    t_res = float(tc.get("tunnel_resistance", 0.0))
+    Lavg = tr.train_length_m if tc.get("equivalent_grade", True) else 0.0
+    kgft = grade + curve_k * invR + t_res * tunnel                       # 선로저항 (kgf/t = ‰)
+    fixed = tr.mass_t * G * train_average(s, kgft, Lavg)                 # 열차 길이 평균 (N)
+    st_r = tr.mass_t * G * tr.start_resistance                            # 출발저항 (N, 정지 시)
 
     def resist(v, i):
         vk = v * 3.6
-        return tr.davis_A_N + tr.davis_B_N_per_kmh * vk + tr.davis_C_N_per_kmh2 * Cfac[i] * vk * vk + fixed[i]
+        r_ = tr.davis_A_N + tr.davis_B_N_per_kmh * vk + tr.davis_C_N_per_kmh2 * Cfac[i] * vk * vk + fixed[i]
+        if vk < 5.0:
+            r_ += st_r * (1.0 - vk / 5.0)
+        return r_
+
+    def accel(v, i):
+        a = (tr.traction(v) - resist(v, i)) / me
+        return min(a, tr.accel_max) if tr.accel_max > 0 else a
 
     stations, notes = _station_list(r, ctrl, tc, cc)
     v_all = np.zeros(len(s))
@@ -195,7 +259,10 @@ def run_tps(r, ctrl, crit, cfg):
         stalled = False
         for j in range(len(idx) - 1):
             vi = v[j]
-            a = (tr.traction(vi) - resist(vi, idx[j])) / me
+            a = accel(vi, idx[j])                                    # 2차 (중점) 적분
+            vh2 = vi * vi + a * dss[j]
+            if vh2 > 0:
+                a = accel(math.sqrt(vh2), idx[j])
             vn2 = vi * vi + 2 * a * dss[j]
             if vn2 <= 0:
                 stalled = True
@@ -227,4 +294,14 @@ def run_tps(r, ctrl, crit, cfg):
     for k, sg in enumerate(segs):
         sg.op_min = math.ceil(sg.tps_min * margin / rnd - 1e-9) * rnd
         sg.dwell_min = float(tc["dwell_min"]) if k < len(segs) - 1 else 0.0
-    return TPSResult(tr, stations, segs, s, v_all, vlim_line, notes, float(tc["margin"]), rnd, vlim)
+    tf = float(tc["tunnel_factor"])
+    cond = ("저항: 주행 A+Bv+Cv²" + (f"(터널 C×{tf:g})" if tf != 1 else "")
+            + f", 곡선 {curve_k:g}/R, 터널 {t_res:g}kgf/t, 출발 {tr.start_resistance:g}kgf/t"
+            + (f", 구배·곡선·터널은 열차길이 {Lavg:g}m 평균" if Lavg > 0 else "")
+            + f" / 관성계수 {tr.rot_factor:g}"
+            + (f", 점착(동력차 {tr.motor_ratio * 100:g}%)" if tr.motor_ratio > 0 else "")
+            + (f", 가속도 ≤{tr.accel_max:g}m/s²" if tr.accel_max > 0 else "")
+            + f", 감속도 {tr.brake_decel:g}m/s²"
+            + (f" / 여유속도 {vm_:g}km/h" if vm_ > 0 else "")
+            + (" / 하기울기 제한 " + ", ".join(f"{g:g}‰↓{v:g}" for g, v in dg) if dg else ""))
+    return TPSResult(tr, stations, segs, s, v_all, vlim_line, notes, float(tc["margin"]), rnd, vlim, cond)

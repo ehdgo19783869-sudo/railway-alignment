@@ -222,7 +222,7 @@ tr.best td { background: var(--accent-soft); }
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const VERSION = "2026-12-02-1417";
+const VERSION = "2026-12-02-1426";
 const worker = new Worker("worker.js?" + VERSION);
 let INFO = null;            // 설정 항목·기본값·프리셋
 let cfg = null;             // 현재 설정 (엔진 형식)
@@ -461,9 +461,9 @@ function collect() {
 }
 
 // ---------------------------------------------------------------- 보관 (이 브라우저에만)
-function saveDraft() { try { localStorage.setItem("railopt.texts.v4", JSON.stringify(texts)); } catch {} }
+function saveDraft() { try { localStorage.setItem("railopt.texts.v5", JSON.stringify(texts)); } catch {} }
 function loadDraft() {
-  try { const t = JSON.parse(localStorage.getItem("railopt.texts.v4") || "null"); if (t) Object.assign(texts, t); } catch {}
+  try { const t = JSON.parse(localStorage.getItem("railopt.texts.v5") || "null"); if (t) Object.assign(texts, t); } catch {}
 }
 
 // ---------------------------------------------------------------- 시작

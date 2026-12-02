@@ -38,6 +38,8 @@ def write_tps_sheet(wb, n, r, png=None):
     tr = tp.train
     ws["A2"] = (f"차량: {tr.name}, 최고 {tr.vmax:.0f}km/h, 중량 {tr.mass_t:.0f}t, 출력 {tr.power_kW:,.0f}kW  /  "
                 f"영업운전 = TPS × (1+{tp.margin:g}%) 를 {tp.round_min:g}분 단위 올림")
+    if getattr(tp, "cond", ""):
+        ws["A3"] = "적용 조건 — " + tp.cond
     h1, h2 = 4, 5
     heads = [("구분", 1, 1), ("역간\n거리\n(km)", 2, 2), ("TPS 결과", 3, 4), ("에너지 (kWh)", 5, 7),
              ("영업운전", 8, 9), ("정차\n시분", 10, 10)]

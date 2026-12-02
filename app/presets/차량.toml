@@ -10,7 +10,7 @@ name = "EMU-150급 6량 (예시값)"
 name = "EMU-150급 6량 (예시값)"
 vmax = 150
 mass_t = 300
-rot_factor = 0.08
+rot_factor = 0.088
 max_tractive_kN = 200
 power_kW = 2600
 davis_A_N = 3000
@@ -22,6 +22,9 @@ eta_regen = 0.75
 regen_power_kW = 2000
 aux_kW = 150
 train_length_m = 140
+motor_ratio = 0.5
+accel_max = 0
+start_resistance = 3
 
 [[preset]]
 name = "EMU-260급 6량 (예시값)"
@@ -29,7 +32,7 @@ name = "EMU-260급 6량 (예시값)"
 name = "EMU-260급 6량 (예시값)"
 vmax = 260
 mass_t = 380
-rot_factor = 0.06
+rot_factor = 0.088
 max_tractive_kN = 230
 power_kW = 6000
 davis_A_N = 3500
@@ -41,6 +44,9 @@ eta_regen = 0.78
 regen_power_kW = 4000
 aux_kW = 200
 train_length_m = 140
+motor_ratio = 0.5
+accel_max = 0
+start_resistance = 3
 
 [[preset]]
 name = "광역 전동차 10량 (예시값)"
@@ -48,7 +54,7 @@ name = "광역 전동차 10량 (예시값)"
 name = "광역 전동차 10량 (예시값)"
 vmax = 120
 mass_t = 450
-rot_factor = 0.10
+rot_factor = 0.088
 max_tractive_kN = 300
 power_kW = 3200
 davis_A_N = 4000
@@ -60,6 +66,9 @@ eta_regen = 0.75
 regen_power_kW = 2500
 aux_kW = 250
 train_length_m = 200
+motor_ratio = 0.5
+accel_max = 0
+start_resistance = 3
 
 [[preset]]
 name = "전기기관차 화물열차 (예시값)"
@@ -79,3 +88,6 @@ eta_regen = 0.7
 regen_power_kW = 3000
 aux_kW = 50
 train_length_m = 600
+motor_ratio = 0.08
+accel_max = 0
+start_resistance = 5
