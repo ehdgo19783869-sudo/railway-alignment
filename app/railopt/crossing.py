@@ -54,6 +54,22 @@ class Features:
                 grid[r0:r1 + 1, c0:c1 + 1] |= inside
             self.bgrid, self.bres, self.bx0, self.by0 = grid, res, x0, y0
 
+    def building_density(self, xy, radius=100.0, step=10.0):
+        """점마다 반경 radius 안 건물 면적비 (0~1) — 도시부/일반부 판정용."""
+        if self.bgrid is None:
+            return np.zeros(len(xy))
+        g, r = self.bgrid, self.bres
+        o = np.arange(-radius, radius + 1e-9, step)
+        OX, OY = np.meshgrid(o, o)
+        keep = OX ** 2 + OY ** 2 <= radius ** 2
+        cnt = np.zeros(len(xy))
+        for ox, oy in zip(OX[keep], OY[keep]):
+            c = ((xy[:, 0] + ox - self.bx0) / r).astype(int)
+            rr = ((xy[:, 1] + oy - self.by0) / r).astype(int)
+            ok = (c >= 0) & (c < g.shape[1]) & (rr >= 0) & (rr < g.shape[0])
+            cnt[ok] += g[rr[ok], c[ok]]
+        return cnt / keep.sum()
+
     def building_at(self, xy, half_w=0.0):
         """점들(xy)이 건물 위인지 (half_w: 선형 좌우 폭 — 중심·좌·우 3점 검사)."""
         if self.bgrid is None:

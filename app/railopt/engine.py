@@ -70,6 +70,21 @@ class Context:
             from .crossing import Features
             self.feats = Features(f, dem)
 
+    def urban_mask(self, s, xy):
+        """도시부(1)/일반부(0) — 예타 지침: 건설공사 표준품셈 도시지역(시가지)은 도시부."""
+        a = self.cm.area
+        if a in ("도시부", "도시", "urban"):
+            return np.ones(len(s))
+        if a in ("일반부", "일반", "rural") or self.feats is None:
+            return np.zeros(len(s))
+        d = self.feats.building_density(xy, 100.0)
+        win = 250.0                                   # 앞뒤 250m 평균 (짧게 끊기지 않도록)
+        cs = np.concatenate([[0.0], np.cumsum(d * np.gradient(s))])
+        lo = np.searchsorted(s, s - win)
+        hi = np.searchsorted(s, s + win, side="right")
+        avg = (cs[hi] - cs[lo]) / np.maximum(s[np.minimum(hi, len(s) - 1)] - s[lo], 1.0)
+        return (avg >= float(self.cm.c.get("urban_building_ratio", 0.15))).astype(float)
+
     def level(self, key, ground):
         """계획고: 숫자 / 'ground'(지반고) / 'free'(자유 — 종단 최적화가 정함, None)."""
         v = self.cfg["control"][key]
@@ -119,6 +134,7 @@ def _evaluate_al(al, ctx, name, fine):
         crs = analyze(al, ctx.feats, ctx.dem, ctx.cm.Bw)
         bld = ctx.feats.building_at(xy, ctx.cm.Bw / 2)
         mult = np.where(bld, mult * ctx.bfactor, mult)        # 건물을 지상·교량으로 지나면 보상비 할증
+    urban = ctx.urban_mask(s, xy)
     cross = []
     for c in crs:
         if c["kind"] == "building":
@@ -137,6 +153,7 @@ def _evaluate_al(al, ctx, name, fine):
         zz = zone_of(st, al, s1, xy1, half, ctx.station_offset)
         if zz:
             st_pts.append((zz[2], float(np.interp(zz[2], s, g)), st.get("name", "")))
+    st_zn = ctx.cm.station_zones([p[0] for p in st_pts], float(s[-1]))
     spirals = [(c.sta_TS, c.sta_SC) for c in al.curves if c.L > 0] + \
               [(c.sta_CS, c.sta_ST) for c in al.curves if c.L > 0]
     vpad = 0.5 * ctx.crit.rv * 2.0 * ctx.crit.max_grade / 1000.0   # 종곡선 반길이 여유 (구배차 최대 = 2×최급구배)
@@ -144,7 +161,9 @@ def _evaluate_al(al, ctx, name, fine):
     prof = optimize_profile(s, g, mult, z0, z1, ctx.crit, ctx.cm, ctx.lseg,
                             dz=0.25 if fine else 1.0, ds=ds, zones=zones, zone_grade=ctx.station_grade,
                             knot_avoid=knot_avoid if ctx.vip_avoid_tr else None, tunnel_min=ctx.tunnel_min,
-                            crossings=cross, stations=[(a_, b_) for a_, b_, _ in st_pts])
+                            crossings=cross, urban=urban,
+                            stations=[(a_, b_, float(np.interp(a_, s, urban)), zb - za)
+                                      for (a_, b_, _), (za, zb) in zip(st_pts, st_zn)])
     z = prof.z_at(s)
     # 교차부 처리: 위로 지나면 교량, 아래로 지나면 터널(지하통과). 그 사이(평면교차)는 기준 위반
     forced, n_flat = [], 0
@@ -165,18 +184,27 @@ def _evaluate_al(al, ctx, name, fine):
         else:
             c["how"] = "평면교차(기준 위반)"
             n_flat += 1
-    cls, q, cost, structures = ctx.cm.evaluate(s, g, z, mult, forced=forced)
-    # 정거장 형식(지상·고가·지하)과 공사비
-    c_ = ctx.cm.c
-    st_types, st_cost = [], 0.0
-    for sc, zgs, nm in st_pts:
+    cls, q, cost, structures = ctx.cm.evaluate(s, g, z, mult, forced=forced, urban=urban)
+    # 정거장 형식(지상·고가·지하)과 공사비 (예타 표준공사비: 노반 − 본선 공제 + 역사 건축 + 통신)
+    st_types, parts = [], np.zeros(4)
+    wv = np.gradient(s)
+    unit_ml = ctx.cm.mainline_unit(cls, z - g, urban)          # 건물 할증(보상비)은 공제하지 않음
+    for (sc, zgs, nm), (za, zb) in zip(st_pts, st_zn):
         H = float(prof.z_at(np.array([sc]))[0]) - zgs
-        kind = "고가" if H >= ctx.cm.station_h else ("지하" if H <= -ctx.cm.station_h else "지상")
-        st_cost += c_[{"고가": "station_elevated_each", "지하": "station_underground_each",
-                       "지상": "station_ground_each"}[kind]]
-        st_types.append((nm, sc, kind, H))
+        us = float(np.interp(sc, s, urban))
+        kind = ctx.cm.station_kind(H)
+        if kind == "지하":                            # 지하: 정거장 길이만큼 터널 공제
+            hl = min(ctx.cm.Lst, zb - za) / 2
+            za, zb = sc - hl, sc + hl
+        m_ = (s >= za) & (s <= zb)
+        ded = float((unit_ml * wv * m_).sum())       # 실제 계산된 본선 노반비 공제
+        n_, _d, b_, c_ = [float(v) for v in ctx.cm.station_parts(np.array(H), us, zb - za)]
+        parts += (n_, ded, b_, c_)
+        st_types.append((nm, sc, kind, H, "도시부" if us >= 0.5 else "일반부", n_ - ded + b_ + c_, n_, ded, b_, c_, zb - za))
     if st_pts:
-        cost["정거장"] = st_cost
+        cost["정거장"] = float(parts[0] - parts[1] + parts[2] + parts[3])
+    r_parts = {"정거장 노반": float(parts[0]), "정거장 구간 본선 공제": -float(parts[1]),
+               "역사 건축": float(parts[2]), "통신(역)": float(parts[3])}
     w = np.gradient(s)
     # 회피구역은 1m 간격으로 정밀 검사 (자체검증과 같은 기준 — 짧은 침범도 놓치지 않도록)
     av1 = ctx._inside(ctx.avoid, xy1) if ctx.avoid else np.zeros(len(s1), bool)
@@ -210,6 +238,8 @@ def _evaluate_al(al, ctx, name, fine):
     r = Result(name, al, s, xy, g, z, cls, prof, q, cost, structures, pen, notes)
     r.crossings = crs
     r.station_types = st_types
+    r.urban = urban
+    r.station_parts = r_parts
     return r
 
 

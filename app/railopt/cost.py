@@ -2,6 +2,25 @@
 import numpy as np
 
 E, B, T = 0, 1, 2
+
+# ES(물가) 보정 대상 — 공사비 단가. 용지비·구배 운영비는 제외
+ES_KEYS = ("common_per_m", "common_urban_per_m", "earthwork_base_per_m", "earthwork_base_urban_per_m",
+           "cut_per_m3", "fill_per_m3", "spoil_per_m3", "borrow_per_m3", "bridge_per_m", "bridge_urban_per_m",
+           "bridge_height_add_per_m", "tunnel_per_m", "tunnel_urban_per_m", "portal_each",
+           "station_ground_each", "station_ground_urban_each", "station_elevated_each", "station_elevated_urban_each",
+           "station_building_ground", "station_building_elevated", "station_building_underground",
+           "station_comm_each", "station_comm_urban_each")
+# 표 Ⅲ-123 중량전철 지하정거장(억원/개소, 2019): 6량 125m / 10량 205m, 개착 2·3·4·5층
+UG_STATION = {125.0: (414.0, 528.0, 752.0, 888.0), 205.0: (531.0, 679.0, 939.0, 1199.0)}
+# 표 Ⅲ-92 변전설비(복선, 백만원, 2019) — 사업연장(km)별 일식
+SUBSTATION = [(7.5, 2820), (15, 4600), (25, 25509), (35, 28329), (45, 32929), (55, 35749), (65, 40349),
+              (75, 61258), (85, 65858), (95, 68678), (105, 71498), (115, 76098), (125, 97007), (1e9, 107247)]
+
+
+def es_factor(c):
+    """ES 보정계수 = 목표시점 건설투자 디플레이터 / 단가 기준시점(2019/Q4) 디플레이터."""
+    a, b = float(c.get("es_base_index", 100.0) or 100.0), float(c.get("es_target_index", 100.0) or 100.0)
+    return b / a if a > 0 else 1.0
 NAMES = {E: "토공", B: "교량", T: "터널"}
 
 
@@ -47,6 +66,9 @@ class CostModel:
     def __init__(self, cfg):
         sec, c, st = cfg["section"], cfg["cost"], cfg["structure"]
         self.station_h = float(c.get("station_type_height", 5.0))
+        from .config import station_length
+        self.Lst = station_length(cfg)
+        self.area = str(c.get("area", "auto")).strip()
         V = float(cfg["criteria"]["design_speed"])
         tracks = int(sec.get("tracks", 2))
         self.Bw = float(sec["formation_width"]) or formation_width(V, tracks, bool(sec.get("electrified", True)))
@@ -91,7 +113,89 @@ class CostModel:
         self.tunnel_depth = float(st["tunnel_depth"])
         self.min_len = {B: float(st["min_bridge"]), T: float(st["min_tunnel"])}
         self.merge_gap = float(st["merge_gap"])
-        self.c = {k: float(v) for k, v in c.items()}
+        self.c = {k: float(v) for k, v in c.items()
+                  if isinstance(v, (int, float)) and not isinstance(v, bool)}
+        self.substation = bool(c.get("substation", True))
+        for k, v in (("common_urban_per_m", "common_per_m"), ("earthwork_base_urban_per_m", "earthwork_base_per_m"),
+                     ("bridge_urban_per_m", "bridge_per_m"), ("tunnel_urban_per_m", "tunnel_per_m"),
+                     ("station_ground_urban_each", "station_ground_each"),
+                     ("station_elevated_urban_each", "station_elevated_each"),
+                     ("station_comm_urban_each", "station_comm_each")):
+            self.c.setdefault(k, self.c.get(v, 0.0))       # 도시부 단가가 없으면 일반부 값
+        for k in ("station_building_ground", "station_building_elevated", "station_building_underground",
+                  "station_comm_each", "station_comm_urban_each"):
+            self.c.setdefault(k, 0.0)
+        self.es = es_factor(self.c)
+        for k in ES_KEYS:
+            if k in self.c:
+                self.c[k] *= self.es
+
+    # ---- 일반부/도시부 단가 (u: 도시부 비율 0~1)
+    def _uc(self, key, u):
+        return self.c[key] * (1 - u) + self.c[key.replace("_per_m", "_urban_per_m")] * u
+
+    # ---- 정거장 (H = 레일면 계획고 − 지반고, u = 도시부 0/1)
+    def station_kind(self, H):
+        return "고가" if H >= self.station_h else ("지하" if H <= -self.station_h else "지상")
+
+    def _ug_noban(self, H):
+        """표 Ⅲ-123: 승강장(정거장) 길이로 6량(125m)~10량(205m) 보간, 레일면 깊이로 층수."""
+        c = self.c
+        f = float(np.clip((self.Lst - 125.0) / 80.0, 0.0, 1.0))
+        tab = [(1 - f) * a + f * b for a, b in zip(UG_STATION[125.0], UG_STATION[205.0])]
+        d = -np.asarray(H, float)
+        v = np.where(d <= c.get("station_ug_depth_2f", 15.0), tab[0],
+                     np.where(d <= c.get("station_ug_depth_3f", 22.0), tab[1],
+                              np.where(d <= c.get("station_ug_depth_4f", 29.0), tab[2], tab[3])))
+        return v * 1e8 * self.es
+
+    def station_zones(self, scs, Ltot):
+        """정거장별 공제 구간 [(a, b)] — 중심 ± 1,050/2, 이웃 정거장과는 중간점에서 나눔 (겹치지 않게)."""
+        half = self.c.get("station_deduct_length", 1050.0) / 2
+        order = sorted(range(len(scs)), key=lambda i: scs[i])
+        out = [None] * len(scs)
+        for j, i in enumerate(order):
+            a, b = max(0.0, scs[i] - half), min(Ltot, scs[i] + half)
+            if j > 0:
+                a = max(a, (scs[order[j - 1]] + scs[i]) / 2)
+            if j < len(order) - 1:
+                b = min(b, (scs[order[j + 1]] + scs[i]) / 2)
+            out[i] = (a, b)
+        return out
+
+    def mainline_unit(self, cls, h, u):
+        """본선 노반 단가(원/m, 용지·궤도시스템 제외) — 정거장 구간 공제용."""
+        c = self.c
+        br = self._uc("bridge_per_m", u) + c["bridge_height_add_per_m"] * np.clip(h - c["bridge_height_add_from"], 0, None)
+        return np.where(cls == B, br, np.where(cls == T, self._uc("tunnel_per_m", u), self._uc("earthwork_base_per_m", u)))
+
+    def station_parts(self, H, u=0.0, L=None):
+        """정거장 공사비 구성 (원): 노반, 본선 공제(L: 공제 길이 — 기본 정거장 단가에 포함된 1,050m), 역사 건축, 통신(역).
+        지하는 정거장 길이만큼 터널 공제."""
+        c, H = self.c, np.asarray(H, float)
+        L = c.get("station_deduct_length", 1050.0) if L is None else L
+        el, ug = H >= self.station_h, H <= -self.station_h
+        g = lambda k: c[k] * (1 - u) + c[k.replace("_each", "_urban_each")] * u
+        noban = np.where(el, g("station_elevated_each"), np.where(ug, self._ug_noban(H), g("station_ground_each")))
+        deduct = np.where(el, L * self._uc("bridge_per_m", u),
+                          np.where(ug, min(self.Lst, L) * self._uc("tunnel_per_m", u), L * self._uc("earthwork_base_per_m", u)))
+        bld = np.where(el, c["station_building_elevated"],
+                       np.where(ug, c["station_building_underground"], c["station_building_ground"]))
+        comm = g("station_comm_each") + 0 * H
+        return noban, deduct, bld, comm
+
+    def station_net(self, H, u=0.0, L=None):
+        n, d, b, m = self.station_parts(H, u, L)
+        return n - d + b + m
+
+    def substation_cost(self, L_m):
+        if not self.substation:
+            return 0.0
+        km = L_m / 1000.0
+        for lim, v in SUBSTATION:
+            if km < lim:
+                return v * 1e6 * self.es
+        return SUBSTATION[-1][1] * 1e6 * self.es
 
     # ---- 단면 (평탄 원지반 가정): 단면적(m²), 비탈 끝까지 편측 수평거리(m)
     def _tab(self, h, x_tab, a_tab):
@@ -119,9 +223,9 @@ class CostModel:
         c = self.c
         Af, Ac, xs = self.section(h)
         wland = self.Bw + 2 * xs + 2 * self.margin
-        return Af * c["fill_per_m3"] + Ac * c["cut_per_m3"] + c["earthwork_base_per_m"] + wland * c["land_per_m2"]
+        return Af * c["fill_per_m3"] + Ac * c["cut_per_m3"] + wland * c["land_per_m2"]
 
-    def unit_cost(self, h, mult=1.0):
+    def unit_cost(self, h, mult=1.0, urb=0.0):
         c = self.c
         h = np.asarray(h, float)
         if not hasattr(self, "_eu"):        # 토공 단가 표 (−300~+300m, 0.1m 간격) — 종단 최적화 속도용
@@ -129,12 +233,13 @@ class CostModel:
         u = (np.clip(h, -300.0, 300.0 - 1e-9) + 300.0) * 10.0
         i = u.astype(np.int64)
         f = u - i
-        earth = self._eu[i] * (1 - f) + self._eu[i + 1] * f
-        bridge = (c["bridge_per_m"] + c["bridge_height_add_per_m"] * np.clip(h - c["bridge_height_add_from"], 0, None)
+        earth = self._eu[i] * (1 - f) + self._eu[i + 1] * f + self._uc("earthwork_base_per_m", urb)
+        bridge = (self._uc("bridge_per_m", urb)
+                  + c["bridge_height_add_per_m"] * np.clip(h - c["bridge_height_add_from"], 0, None)
                   + (self.Bw + 2 * self.margin) * c["land_per_m2"])
         is_t = -h >= self.tunnel_depth
         surf = np.where(h >= self.bridge_height, bridge, earth) * mult
-        return np.where(is_t, c["tunnel_per_m"], surf) + c["common_per_m"]
+        return np.where(is_t, self._uc("tunnel_per_m", urb), surf) + self._uc("common_per_m", urb)
 
     # ---- 구간 분류
     def classify(self, s, h):
@@ -156,7 +261,7 @@ class CostModel:
         return cls
 
     # ---- 최종 수량·공사비
-    def evaluate(self, s, g, z, mult, forced=None):
+    def evaluate(self, s, g, z, mult, forced=None, urban=None):
         """forced: 교차부 구조물 [(s0, s1, B|T, 이름)] — 높이 판정·최소연장과 관계없이 그 구간을 교량/터널로."""
         c = self.c
         h = z - g
@@ -169,6 +274,7 @@ class CostModel:
             cls[m] = f[2]
             fmask |= m
         w = np.gradient(s)
+        u = np.zeros(len(s)) if urban is None else np.asarray(urban, float)
         isE, isB, isT = cls == E, cls == B, cls == T
         fill = np.where(isE, np.clip(h, 0, None), 0)
         cut = np.where(isE, np.clip(-h, 0, None), 0)
@@ -184,14 +290,17 @@ class CostModel:
         # 갱구비는 산악 터널(100m 이상)만. 도로 아래 짧은 지하통과(개착 BOX)는 갱구 없음
         n_tunnel = sum(1 for k, a, b in runs if k == T and s[b] - s[a] >= 100.0)
         cost = {
-            "토공": float(((Ac * c["cut_per_m3"] + Af * c["fill_per_m3"] + c["earthwork_base_per_m"]) * w * mult * isE).sum())
+            "토공": float(((Ac * c["cut_per_m3"] + Af * c["fill_per_m3"] + self._uc("earthwork_base_per_m", u))
+                          * w * mult * isE).sum())
                     + V_spoil * c["spoil_per_m3"] + V_borrow * c["borrow_per_m3"],
-            "교량": float(((c["bridge_per_m"] + c["bridge_height_add_per_m"]
+            "교량": float(((self._uc("bridge_per_m", u) + c["bridge_height_add_per_m"]
                           * np.clip(h - c["bridge_height_add_from"], 0, None)) * w * mult * isB).sum()),
-            "터널": float((w * isT).sum() * c["tunnel_per_m"] + n_tunnel * 2 * c["portal_each"]),
+            "터널": float((w * isT * self._uc("tunnel_per_m", u)).sum() + n_tunnel * 2 * c["portal_each"]),
             "용지": float((wland * w).sum() * c["land_per_m2"]),
-            "궤도·시스템(공통)": float(s[-1] * c["common_per_m"]),
+            "궤도·시스템(공통)": float((w * self._uc("common_per_m", u)).sum()),
         }
+        if self.substation:
+            cost["변전설비"] = self.substation_cost(float(s[-1]))
         structures = []
         nb = nt = 0
         for k, a, b in runs:
@@ -217,6 +326,7 @@ class CostModel:
             "교량개소": nb, "터널개소": nt,
             "절토량": V_cut, "성토량": V_fill, "사토량": V_spoil, "순성토량": V_borrow,
             "용지면적": float((wland * w).sum()),
+            "도시부연장": float((w * u).sum()),
             "최대절토고": float(cut.max()), "최대성토고": float(fill.max()),
         }
         return cls, q, cost, structures

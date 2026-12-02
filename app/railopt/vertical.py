@@ -143,7 +143,7 @@ def _overlap(a, b, zones):
 
 
 def optimize_profile(s, g, mult, z0, z1, crit, cm, lseg, dz, ds, zones=None, zone_grade=None,
-                     knot_avoid=None, tunnel_min=0.0, crossings=None, stations=None):
+                     knot_avoid=None, tunnel_min=0.0, crossings=None, stations=None, urban=None):
     """zones: 정거장 구간 [(s0,s1)] — 기울기 ≤ zone_grade(‰).  knot_avoid: 완화곡선 구간 — VIP 두지 않음.
     tunnel_min: 터널(깎기 ≥ 터널 판정 깊이) 구간 최소 기울기(‰).
     crossings: 교차부 [(측점, 지물 지반고, 금지 하한 lo, 금지 상한 hi, 폭)] — 계획고−지반고 가 (lo, hi) 이면 안 됨
@@ -184,6 +184,7 @@ def optimize_profile(s, g, mult, z0, z1, crit, cm, lseg, dz, ds, zones=None, zon
         ss = np.linspace(a, b, nseg + 1)
         gg = np.interp(ss, s, g)
         mm = np.interp(ss, s, mult)
+        uu = np.interp(ss, s, urban) if urban is not None else np.zeros(len(ss))
         wts = np.full(nseg + 1, Lk / nseg)
         wts[0] *= 0.5
         wts[-1] *= 0.5
@@ -192,19 +193,20 @@ def optimize_profile(s, g, mult, z0, z1, crit, cm, lseg, dz, ds, zones=None, zon
         offs = np.arange(-w, w + 1)
         ai = np.nonzero(np.isfinite(cost))[0]
         H = levels[ai][:, None, None] + (offs * dz)[None, :, None] * t[None, None, :] - gg[None, None, :]
-        C = (cm.unit_cost(H, mm[None, None, :]) * wts).sum(-1)
+        C = (cm.unit_cost(H, mm[None, None, :], uu[None, None, :]) * wts).sum(-1)
         grade = np.abs(offs * dz / Lk)
         C += gc * (grade * 1000)[None, :] * Lk
         ov = _overlap(a, b, zones)
         if ov > 0:
             C += (PEN_ZONE * ov * (grade > zg + 1e-9))[None, :]
-        for sc, zgs in (stations or []):               # 정거장 형식별 공사비 (지상·고가·지하)
+        for st_ in (stations or []):                   # 정거장 형식별 공사비 (지상·고가·지하, 예타 단가)
+            sc, zgs = st_[0], st_[1]
+            us = st_[2] if len(st_) > 2 else 0.0
+            Ls_ = st_[3] if len(st_) > 3 else None
             if a <= sc < b or (k == K - 1 and sc == b):
                 tc = (sc - a) / Lk
                 Hs = levels[ai][:, None] + (offs * dz)[None, :] * tc - zgs
-                ht, cc_ = cm.station_h, cm.c
-                C += np.where(Hs >= ht, cc_["station_elevated_each"],
-                              np.where(Hs <= -ht, cc_["station_underground_each"], cc_["station_ground_each"]))
+                C += cm.station_net(Hs, us, Ls_)
         for sc, zr, lo, hi, wcr in (crossings or []):
             if a <= sc < b or (k == K - 1 and sc == b):
                 tc = (sc - a) / Lk

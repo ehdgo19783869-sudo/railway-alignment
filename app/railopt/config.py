@@ -92,22 +92,43 @@ DEFAULTS = {
         "shrink_factor": 0.9,
     },
     "cost": {
-        "common_per_m": 12_000_000,
-        "earthwork_base_per_m": 4_000_000,
-        "cut_per_m3": 15_000,
-        "fill_per_m3": 8_000,
-        "spoil_per_m3": 10_000,
-        "borrow_per_m3": 18_000,
-        "bridge_per_m": 28_000_000,
+        # 예타 세부지침(KDI, 2021.05) 철도부문 표준공사비 — 2019년 말 가격(복선전철, 제비율 포함·VAT 제외)
+        # 아래 금액에 ES 보정계수(es_target_index / es_base_index)를 곱해 사용 (용지비·구배 운영비 제외)
+        "es_base_index": 99.99,               # 2019/Q4 건설투자 디플레이터 (2020=100, 한국은행)
+        "es_target_index": 123.683,           # 2024/Q4 (추정치) — 최신 공표값으로 바꾸세요
+        "area": "auto",                        # auto(건물 밀도로 판정) / 일반부 / 도시부
+        "urban_building_ratio": 0.15,          # auto: 반경 100m 안 건물 면적비가 이 이상이면 도시부
+        "common_per_m": 5_345_000,             # 궤도 20.1 + 전차선 9.2 + 전력 8.94 + 신호 10.22 + 통신 4.99 (억/km)
+        "common_urban_per_m": 6_148_000,       # 궤도 22.3 + 전차선 9.2 + 전력 14.51 + 신호 10.22 + 통신 5.25
+        "earthwork_base_per_m": 10_500_000,    # 표 Ⅲ-65 토공 일반부 105억/km
+        "earthwork_base_urban_per_m": 13_300_000,  # 도시부 133억/km
+        "cut_per_m3": 4_090,                   # 표 Ⅲ-66 깎기(토사50·풍화암30·발파암20%)×기타·제비율 — 높이 반영용
+        "fill_per_m3": 2_570,                  # 쌓기(상·하부노반 평균)×기타·제비율
+        "spoil_per_m3": 9_720,                 # 사토 운반 토사 10km
+        "borrow_per_m3": 20_650,               # 순성토 운반 10km
+        "bridge_per_m": 31_700_000,            # 표 Ⅲ-72 교량 직접기초 일반부 317억/km
+        "bridge_urban_per_m": 41_200_000,      # 도시부 412억/km
         "bridge_height_add_from": 15.0,
-        "bridge_height_add_per_m": 600_000,
-        "tunnel_per_m": 25_000_000,
-        "portal_each": 2_000_000_000,
-        "land_per_m2": 60_000,
+        "bridge_height_add_per_m": 0,          # 예타 개략 단가에는 높이 할증 없음
+        "tunnel_per_m": 19_200_000,            # 표 Ⅲ-76 NATM 일반부 192억/km (갱구 포함)
+        "tunnel_urban_per_m": 25_300_000,      # 도시부 253억/km
+        "portal_each": 0,                      # 터널 단가에 갱구부 포함
+        "land_per_m2": 60_000,                 # 용지비 — 예타 표준단가 없음(공시지가×보상배율로 바꾸세요), ES 미적용
         "grade_cost_per_m_permil": 20_000,
-        "station_ground_each": 15_000_000_000,
-        "station_elevated_each": 30_000_000_000,
-        "station_underground_each": 70_000_000_000,
+        "station_ground_each": 11_300_000_000,        # 표 Ⅲ-81 토공부 2홈2선 일반부 113억
+        "station_ground_urban_each": 15_600_000_000,  # 도시부 156억
+        "station_elevated_each": 53_500_000_000,      # 표 Ⅲ-81 교량부 2홈2선 일반부 535억
+        "station_elevated_urban_each": 74_900_000_000,  # 도시부 749억
+        "station_deduct_length": 1050.0,       # 표 Ⅲ-81 정거장 단가에 포함된 총길이(m) — 그만큼 본선 공사비 공제
+        "station_ug_depth_2f": 15.0,           # 지하정거장 층수 판정: 레일면 깊이 ≤15m 개착2층
+        "station_ug_depth_3f": 22.0,           # ≤22m 3층
+        "station_ug_depth_4f": 29.0,           # ≤29m 4층, 그 이상 5층 (표 Ⅲ-123)
+        "station_building_ground": 5_250_000_000,      # 표 Ⅲ-86 지상 중간역 52.5억
+        "station_building_elevated": 8_260_000_000,    # 선하 중간역 82.6억
+        "station_building_underground": 5_250_000_000,  # 지하역사(도시철도 표 Ⅲ-126, 면적 필요) — 지상 중간역 값으로 가정
+        "station_comm_each": 3_028_000_000,    # 표 Ⅲ-102 통신 개소당 복선전철(간선) 30.28억
+        "station_comm_urban_each": 3_587_000_000,  # 도심 35.87억
+        "substation": True,                    # 표 Ⅲ-92 변전설비(사업연장별 일식) 포함
         "station_type_height": 5.0,
     },
     "search": {
