@@ -150,7 +150,7 @@ DEFAULTS = {
         "start_station": 0.0,
         "preview_png": True,
         "google_earth": True,
-        "crs": "EPSG:5186",
+        "crs": "auto",
     },
 }
 

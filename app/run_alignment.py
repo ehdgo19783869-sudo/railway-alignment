@@ -47,6 +47,38 @@ def _out(path):
         return path.with_name(f"{path.stem}_{datetime.now():%H%M%S}{path.suffix}")
 
 
+def _resolve_crs(cfg, dem):
+    """도면 좌표계: auto 면 도면(지형) 범위가 남한 육지에 오는 원점을 고르고 위치를 기록.
+    직접 지정했어도 그 좌표계로 위치가 육지가 아니면 경고."""
+    from railopt.georef import detect_crs, nearest_place
+    from railopt.output_kml import tm_to_lonlat
+    iy, ix = np.nonzero(dem.valid)
+    step = max(1, len(ix) // 400)
+    xy = np.column_stack([dem.x0 + ix[::step] * dem.res, dem.y0 + iy[::step] * dem.res])
+    hints = [Path(f).stem for f in cfg["input"]["terrain_files"]] + [Path(str(cfg.get("_base", ""))).name]
+    code, name, lo, la, where, others, sure = detect_crs(xy, hints)
+    want = str(cfg["output"].get("crs", "auto")).strip()
+    if want.lower() in ("", "auto", "자동"):
+        if code is None:
+            log(f"[좌표계] [경고] 자동 판정 실패 — {where}. 구글어스 파일은 만들지 않습니다. [출력] 탭에서 좌표계를 지정하세요.")
+            cfg["output"]["crs"] = None
+            return
+        if sure:
+            log(f"[좌표계] 자동 판정 {code}({name}) — 도면 위치 {where}")
+        else:
+            log(f"[좌표계] [확인 필요] 원점만 다르고 좌표 숫자가 같아 두 곳 이상이 가능합니다. 일단 {code}({name}) — {where}")
+            log("  파일명에 지역명(예: 부산_○○.dxf)을 넣거나 [출력] 탭의 도면 좌표계를 지정하면 확정됩니다.")
+        if others:
+            log("  다른 후보: " + "; ".join(others))
+        cfg["output"]["crs"] = code
+    else:
+        lon, lat = tm_to_lonlat(xy[:, 0], xy[:, 1], want)
+        pl, d = nearest_place(float(np.median(lon)), float(np.median(lat)))
+        log(f"[좌표계] 지정 {want} — 도면 위치 {float(np.median(lon)):.3f}°E {float(np.median(lat)):.3f}°N, {pl} 부근")
+        if code and code != want.upper():
+            log(f"  [경고] {want} 로는 도면이 남한 육지에 오지 않습니다. 자동 판정은 {code}({name}) — {where}")
+
+
 _PLAN_NOTES = ("정거장 직선구간에 곡선", "완화곡선 길이 부족", "원곡선 길이", "회피구역 통과", "경유점 이격")
 
 
@@ -106,14 +138,15 @@ def main(argv):
             i = rest.index("--exclude")
             exc = [p for p in rest[i + 1].split(",") if p]
             rest = rest[:i] + rest[i + 2:]
-        crs = next((a for a in rest if a.upper().startswith("EPSG")), "EPSG:5186")
-        for f in [a for a in rest if not a.upper().startswith("EPSG")]:
+        is_crs = lambda a: a.upper().startswith("EPSG") or a.lower() == "auto"
+        crs = next((a for a in rest if is_crs(a)), "auto")
+        for f in [a for a in rest if not is_crs(a)]:
             src = Path(f)
             if src.suffix.lower() == ".dwg":
                 raise SystemExit("[오류] DWG 는 AutoCAD 에서 DXF 로 저장(SAVEAS → DXF)한 뒤 변환하세요.")
             dst = _out(src.with_suffix(".kmz"))
-            n = write_kmz_from_dxf(src, dst, crs, exclude=exc)
-            log(f"구글어스 파일: {dst}  (객체 {n:,}개, 좌표계 {crs})")
+            n, used = write_kmz_from_dxf(src, dst, crs, exclude=exc, return_crs=True)
+            log(f"구글어스 파일: {dst}  (객체 {n:,}개, 좌표계 {used})")
         return
     if len(argv) >= 2 and argv[0] == "--layers":
         for f in argv[1:]:
@@ -187,6 +220,7 @@ def main(argv):
                 f"       → 주변 도엽을 추가하거나, 평탄지라 등고선이 없으면 표고점 레이어를 [입력] 탭에 포함하세요.")
     ex = dem.extent
     log(f"  DEM 범위 X {ex[0]:,.0f}~{ex[2]:,.0f}, Y {ex[1]:,.0f}~{ex[3]:,.0f}, 표고 {dem.Z.min():.1f}~{dem.Z.max():.1f}m")
+    _resolve_crs(cfg, dem)
     log(f"  회피구역 {len(ctrl['avoid'])}개, 주의구역 {len(ctrl['caution'])}개, 경유점 {len(ctrl['via'])}개, "
         f"정거장 {len(ctrl['stations'])}개" + (f" ({', '.join(s['name'] for s in ctrl['stations'])})"
                                             if ctrl["stations"] else ""))
@@ -274,12 +308,16 @@ def main(argv):
         p1, p2 = _out(out_dir / "미리보기_평면.png"), _out(out_dir / "미리보기_종단.png")
         write_previews(p1, p2, dem, ctrl, results)
         outs += [p1, p2]
-    if cfg["output"].get("google_earth", True):
+    if cfg["output"].get("google_earth", True) and cfg["output"].get("crs"):
         from railopt.output_kml import write_kmz
+        from railopt.terrain import expand_files
         fk = _out(out_dir / "구글어스_대안비교.kmz")
         try:
-            write_kmz(fk, f_plan, ctrl, cfg)
+            base = [f for f in expand_files(cfg["input"]["terrain_files"], cfg["_base"]) if f.suffix.lower() == ".dxf"]
+            n_base = write_kmz(fk, f_plan, ctrl, cfg, base_files=base)
             outs.append(fk)
+            log(f"  구글어스: 좌표계 {cfg['output']['crs']}, 기존 지형도 {n_base:,}개 객체를 함께 넣음 "
+                "('기존 지형도' 폴더의 도로·건물이 위성사진과 겹치는지 확인)")
         except ValueError as e:
             log(f"[경고] 구글어스 파일을 만들지 못했습니다: {e}")
 

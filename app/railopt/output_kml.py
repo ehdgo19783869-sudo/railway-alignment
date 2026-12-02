@@ -95,10 +95,10 @@ def _poly(name, style, lon, lat):
 
 
 
-def write_kmz(path, plan_dxf, ctrl, cfg, desc=""):
+def write_kmz(path, plan_dxf, ctrl, cfg, desc="", base_files=()):
     """평면 대안비교도(DXF)를 그대로 구글어스로 + 회피·주의구역 면."""
     from .dxf2kml import write_kmz_from_dxf
-    crs = cfg["output"].get("crs", "EPSG:5186")
+    crs = cfg["output"].get("crs") or "auto"
     st = ('<Style id="avoid"><LineStyle><color>ff0000ff</color><width>2</width></LineStyle>'
           '<PolyStyle><color>500000ff</color></PolyStyle></Style>'
           '<Style id="caution"><LineStyle><color>ff00a5ff</color><width>2</width></LineStyle>'
@@ -110,5 +110,11 @@ def write_kmz(path, plan_dxf, ctrl, cfg, desc=""):
             a_, b_ = tm_to_lonlat(p[:, 0], p[:, 1], crs)
             zones.append(_poly(f"{lab} {i}", key, a_, b_))
     extra = st + (f"<Folder><name>회피·주의구역</name>{''.join(zones)}</Folder>" if zones else "")
+    n_base = 0
+    if base_files:
+        from .dxf2kml import base_map_kml
+        bx, n_base = base_map_kml(base_files, crs)
+        extra = bx + extra
     name = (cfg["_base"].name if "_base" in cfg else "철도선형") + " 평면 대안비교"
-    return write_kmz_from_dxf(plan_dxf, path, crs, hidden=("*_회랑",), extra=extra, name=name, desc=desc)
+    write_kmz_from_dxf(plan_dxf, path, crs, hidden=("*_회랑",), extra=extra, name=name, desc=desc)
+    return n_base

@@ -138,6 +138,12 @@ def convert(dxf_path, crs="EPSG:5186", exclude=(), flat=0.3, always=ALWAYS):
     if not allxy:
         raise ValueError("도면에 변환할 객체가 없습니다.")
     A = np.vstack(allxy)
+    if str(crs).lower() in ("auto", "자동", ""):
+        from .georef import detect_crs
+        code, _, _, _, where, _, _ = detect_crs(A[:: max(1, len(A) // 2000)], hints=[Path(dxf_path).stem])
+        if code is None:
+            raise ValueError(f"도면 좌표계를 자동으로 판정하지 못했습니다 ({where}). 좌표계를 지정하세요.")
+        crs = code
     lon, lat = tm_to_lonlat(A[:, 0], A[:, 1], crs)
     if not (32 < lat.min() and lat.max() < 40 and 123 < lon.min() and lon.max() < 133):
         raise ValueError(f"좌표가 한반도 범위 밖으로 변환됩니다 (좌표계 {crs}). 도면 좌표계를 확인하세요.")
@@ -186,7 +192,7 @@ def convert(dxf_path, crs="EPSG:5186", exclude=(), flat=0.3, always=ALWAYS):
                 pm.append(f"<Placemark><name>{escape(grp[0])}</name>{desc}{rg}<styleUrl>#{tstyle(rgb)}</styleUrl>"
                           f"<Point><coordinates>{lo[0]:.7f},{la[0]:.7f}</coordinates></Point></Placemark>")
         folders[lay] = pm
-    return folders, styles, (lon.min(), lat.min(), lon.max(), lat.max())
+    return folders, styles, (lon.min(), lat.min(), lon.max(), lat.max()), crs
 
 
 def kml_document(name, folders, styles, bbox, extra="", hidden=(), desc=""):
@@ -213,9 +219,67 @@ def kml_document(name, folders, styles, bbox, extra="", hidden=(), desc=""):
             + look + "".join(styles.values()) + "".join(body) + extra + "</Document></kml>")
 
 
-def write_kmz_from_dxf(dxf_path, kmz_path, crs="EPSG:5186", exclude=(), hidden=(), extra="", name=None, desc=""):
-    folders, styles, bbox = convert(dxf_path, crs, exclude)
+def write_kmz_from_dxf(dxf_path, kmz_path, crs="auto", exclude=(), hidden=(), extra="", name=None, desc="",
+                       return_crs=False):
+    folders, styles, bbox, crs = convert(dxf_path, crs, exclude)
     kml = kml_document(name or Path(dxf_path).stem, folders, styles, bbox, extra, hidden, desc)
     with zipfile.ZipFile(kmz_path, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("doc.kml", kml)
-    return sum(len(v) for v in folders.values())
+    n = sum(len(v) for v in folders.values())
+    return (n, crs) if return_crs else n
+
+
+# ---------------------------------------------------------------- 기존 지형도 (위성사진과 맞춰보기용)
+BASE_GROUPS = [            # (폴더 이름, 레이어 패턴, 선 색 RRGGBB, 굵기)  — 수치지형도 2.0 코드 기준
+    ("도로·교통", ("A*",), "ffff66", 1.6),
+    ("건물", ("B*",), "ff9966", 1.2),
+    ("시설", ("C*",), "66ffff", 1.0),
+    ("식생·지류", ("D*",), "99ff99", 0.8),
+    ("하천·수계", ("E*",), "3399ff", 1.4),
+    ("계곡선(등고선)", ("F0017114", "*계곡*"), "d2a96a", 1.0),
+]
+
+
+def base_map_kml(dxf_paths, crs, simplify=0.5):
+    """수치지형도의 도로·건물·시설·수계·계곡선을 KML 폴더 문자열로 (블록·문자·주곡선·표고점 제외). 반환 (xml, 객체 수)."""
+    from .horizontal import dp_simplify
+    from .terrain import open_doc
+    groups = {g[0]: [] for g in BASE_GROUPS}
+    for f in dxf_paths:
+        doc = open_doc(f)
+        for e in doc.modelspace():
+            t = e.dxftype()
+            if t not in CURVES:
+                continue
+            lay = e.dxf.get("layer", "0")
+            g = next((g for g in BASE_GROUPS if any(fnmatch.fnmatch(lay.upper(), p.upper()) for p in g[1])), None)
+            if g is None:
+                continue
+            try:
+                pts = np.array([(v.x, v.y) for v in ezpath.make_path(e).flattening(0.5, segments=8)])
+            except Exception:
+                continue
+            if len(pts) < 2:
+                continue
+            if len(pts) > 3:
+                pts = dp_simplify(pts, simplify)
+            groups[g[0]].append(pts)
+    out, n = [], 0
+    for name, _, rgb, w in BASE_GROUPS:
+        items = groups[name]
+        if not items:
+            continue
+        sid = "base_" + rgb
+        pm = [f'<Style id="{sid}"><LineStyle><color>{_kc(rgb, 220)}</color><width>{w:g}</width></LineStyle></Style>']
+        for pts in items:
+            lo, la = tm_to_lonlat(pts[:, 0], pts[:, 1], crs)
+            c = " ".join(f"{a:.7f},{b:.7f}" for a, b in zip(lo, la))
+            pm.append(f"<Placemark><styleUrl>#{sid}</styleUrl><LineString><tessellate>1</tessellate>"
+                      f"<coordinates>{c}</coordinates></LineString></Placemark>")
+        n += len(items)
+        out.append(f"<Folder><name>{escape(name)}</name>{''.join(pm)}</Folder>")
+    if not out:
+        return "", 0
+    return ("<Folder><name>기존 지형도 (위성사진과 맞춰보기)</name>"
+            "<description>수치지형도의 도로·건물 등이 위성사진과 겹치면 좌표계가 맞는 것입니다.</description>"
+            + "".join(out) + "</Folder>"), n

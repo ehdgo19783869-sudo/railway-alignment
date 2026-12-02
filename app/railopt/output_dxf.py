@@ -18,6 +18,12 @@ BL = TextEntityAlignment.BOTTOM_LEFT
 
 def _new_doc():
     doc = ezdxf.new("R2013", setup=True)
+    # 도면 단위 (회사 표준): 길이 십진·0.0000, 각도 십진 도수·0, 시계 방향 아님, 삽입 축척 '단위 없음'
+    h = doc.header
+    h["$LUNITS"], h["$LUPREC"] = 2, 4
+    h["$AUNITS"], h["$AUPREC"] = 0, 0
+    h["$ANGDIR"], h["$ANGBASE"] = 0, 0.0
+    h["$INSUNITS"] = 0
     if "KOR" not in doc.styles:
         doc.styles.new("KOR", dxfattribs={"font": "malgun.ttf"})
     return doc
