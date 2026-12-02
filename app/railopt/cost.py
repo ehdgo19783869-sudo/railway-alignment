@@ -155,10 +155,18 @@ class CostModel:
         return cls
 
     # ---- 최종 수량·공사비
-    def evaluate(self, s, g, z, mult):
+    def evaluate(self, s, g, z, mult, forced=None):
+        """forced: 교차부 구조물 [(s0, s1, B|T, 이름)] — 높이 판정·최소연장과 관계없이 그 구간을 교량/터널로."""
         c = self.c
         h = z - g
         cls = self.classify(s, h)
+        fmask = np.zeros(len(s), bool)
+        for f in (forced or []):
+            m = (s >= f[0] - 1e-6) & (s <= f[1] + 1e-6)
+            if not m.any():                          # 표본 간격보다 짧은 교차부: 가장 가까운 점
+                m[int(np.argmin(np.abs(s - (f[0] + f[1]) / 2)))] = True
+            cls[m] = f[2]
+            fmask |= m
         w = np.gradient(s)
         isE, isB, isT = cls == E, cls == B, cls == T
         fill = np.where(isE, np.clip(h, 0, None), 0)
@@ -172,7 +180,8 @@ class CostModel:
         wland = np.where(isE, self.Bw + 2 * xs + 2 * self.margin,
                          np.where(isB, self.Bw + 2 * self.margin, 0.0))
         runs = [(k, a, b) for k, a, b in rle(cls) if k != E]
-        n_tunnel = sum(1 for k, _, _ in runs if k == T)
+        # 갱구비는 산악 터널(100m 이상)만. 도로 아래 짧은 지하통과(개착 BOX)는 갱구 없음
+        n_tunnel = sum(1 for k, a, b in runs if k == T and s[b] - s[a] >= 100.0)
         cost = {
             "토공": float(((Ac * c["cut_per_m3"] + Af * c["fill_per_m3"] + c["earthwork_base_per_m"]) * w * mult * isE).sum())
                     + V_spoil * c["spoil_per_m3"] + V_borrow * c["borrow_per_m3"],
@@ -193,8 +202,12 @@ class CostModel:
                 nb += 1
                 name = f"B{nb}"
                 hmax = float(h[a:b + 1].max())
+            reason = ""
+            for f in (forced or []):
+                if f[2] == k and f[0] <= s[b] + 1e-6 and f[1] >= s[a] - 1e-6 and len(f) > 3:
+                    reason = (reason + ", " if reason else "") + f[3]
             structures.append({"name": name, "type": NAMES[k], "s0": float(s[a]), "s1": float(s[b]),
-                               "length": float(s[b] - s[a]), "hmax": hmax})
+                               "length": float(s[b] - s[a]), "hmax": hmax, "reason": reason})
         q = {
             "연장": float(s[-1]),
             "토공연장": float((w * isE).sum()),

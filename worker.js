@@ -5,7 +5,7 @@ importScripts("https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js");
 const APP_FILES = [
   "webapi.py", "run_alignment.py",
   "railopt/__init__.py", "railopt/config.py", "railopt/corridor.py", "railopt/cost.py",
-  "railopt/criteria.py", "railopt/dxf2kml.py", "railopt/engine.py", "railopt/fixed.py", "railopt/fmt.py", "railopt/georef.py",
+  "railopt/criteria.py", "railopt/crossing.py", "railopt/dxf2kml.py", "railopt/engine.py", "railopt/fixed.py", "railopt/fmt.py", "railopt/georef.py",
   "railopt/horizontal.py", "railopt/output_dxf.py", "railopt/output_excel.py", "railopt/output_kml.py",
   "railopt/presets.py", "railopt/preview.py", "railopt/schema.py", "railopt/terrain.py",
   "railopt/tps.py", "railopt/verify.py", "railopt/vertical.py",

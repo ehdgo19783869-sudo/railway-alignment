@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from matplotlib.path import Path as MPath
 
-from .cost import T
+from .cost import B, T
 from .horizontal import fit_alignment, InfeasibleAlignment
 from .vertical import optimize_profile, station_pad
 
@@ -29,6 +29,7 @@ class Result:
     penalty: float
     notes: list = field(default_factory=list)
     corridor: np.ndarray = None
+    crossings: list = field(default_factory=list)
 
     @property
     def total_cost(self):
@@ -57,6 +58,17 @@ class Context:
         self.cfactor = float(cc["caution_factor"])
         self.avoid_tunnel_ok = bool(cc["avoid_tunnel_ok"])
         self.lseg = max(float(cfg["criteria"]["min_grade_length"]), 400.0)
+        # 노선 통과 분석용 지형도 지물 (도로·철도·하천·건물)
+        st = cfg["structure"]
+        self.over = float(st.get("over_clear", 7.0))
+        self.under = float(st.get("under_clear", 9.0))
+        self.cmargin = float(st.get("cross_margin", 10.0))
+        self.bfactor = float(st.get("building_factor", 3.0))
+        f = ctrl.get("features") or {}
+        self.feats = None
+        if any(f.get(k) for k in ("road", "rail", "river", "building")):
+            from .crossing import Features
+            self.feats = Features(f, dem)
 
     def level(self, key, ground):
         v = self.cfg["control"][key]
@@ -97,6 +109,20 @@ def _evaluate_al(al, ctx, name, fine):
     avoid = ctx._inside(ctx.avoid, xy)
     outside = ~ctx.dem.is_valid(xy[:, 0], xy[:, 1])
     mult = np.where(caution, ctx.cfactor, 1.0)
+    # ---- 노선 통과 분석: 도로·철도·하천 교차, 건물 구간
+    crs = []
+    if ctx.feats is not None:
+        from .crossing import analyze
+        crs = analyze(al, ctx.feats, ctx.dem, ctx.cm.Bw)
+        bld = ctx.feats.building_at(xy, ctx.cm.Bw / 2)
+        mult = np.where(bld, mult * ctx.bfactor, mult)        # 건물을 지상·교량으로 지나면 보상비 할증
+    cross = []
+    for c in crs:
+        if c["kind"] == "building":
+            continue
+        lo = -max(ctx.under, ctx.cm.tunnel_depth) if c["kind"] == "river" else -ctx.under
+        c["lo"], c["hi"] = lo, ctx.over
+        cross.append((c["sc"], c["zr"], lo, ctx.over, c["width"] + 2 * ctx.cmargin))
     z0 = ctx.level("start_level", g[0])
     z1 = ctx.level("end_level", g[-1])
     s1 = np.arange(0, al.length, 1.0)
@@ -107,10 +133,30 @@ def _evaluate_al(al, ctx, name, fine):
     vpad = 0.5 * ctx.crit.rv * 2.0 * ctx.crit.max_grade / 1000.0   # 종곡선 반길이 여유 (구배차 최대 = 2×최급구배)
     knot_avoid = [(a - vpad, b + vpad) for a, b in spirals]
     prof = optimize_profile(s, g, mult, z0, z1, ctx.crit, ctx.cm, ctx.lseg,
-                            dz=0.5 if fine else 1.0, ds=ds, zones=zones, zone_grade=ctx.station_grade,
-                            knot_avoid=knot_avoid if ctx.vip_avoid_tr else None, tunnel_min=ctx.tunnel_min)
+                            dz=0.25 if fine else 1.0, ds=ds, zones=zones, zone_grade=ctx.station_grade,
+                            knot_avoid=knot_avoid if ctx.vip_avoid_tr else None, tunnel_min=ctx.tunnel_min,
+                            crossings=cross)
     z = prof.z_at(s)
-    cls, q, cost, structures = ctx.cm.evaluate(s, g, z, mult)
+    # 교차부 처리: 위로 지나면 교량, 아래로 지나면 터널(지하통과). 그 사이(평면교차)는 기준 위반
+    forced, n_flat = [], 0
+    from .crossing import KIND_NAME
+    for c in crs:
+        if c["kind"] == "building":
+            c["how"] = None
+            continue
+        H = float(prof.z_at(np.array([c["sc"]]))[0]) - c["zr"]
+        c["H"] = H
+        a, b = c["s0"] - ctx.cmargin, c["s1"] + ctx.cmargin
+        if H >= c["hi"] - 0.01:
+            c["how"] = "교량(위로 통과)"
+            forced.append((a, b, B, f"{KIND_NAME[c['kind']]} 횡단"))
+        elif H <= c["lo"] + 0.01:
+            c["how"] = "터널(아래로 통과)"
+            forced.append((a, b, T, f"{KIND_NAME[c['kind']]} 하부 통과"))
+        else:
+            c["how"] = "평면교차(기준 위반)"
+            n_flat += 1
+    cls, q, cost, structures = ctx.cm.evaluate(s, g, z, mult, forced=forced)
     w = np.gradient(s)
     # 회피구역은 1m 간격으로 정밀 검사 (자체검증과 같은 기준 — 짧은 침범도 놓치지 않도록)
     av1 = ctx._inside(ctx.avoid, xy1) if ctx.avoid else np.zeros(len(s1), bool)
@@ -134,11 +180,16 @@ def _evaluate_al(al, ctx, name, fine):
         notes.append("최급구배로 종점 계획고 도달 불가")
     if caution.any():
         notes.append(f"주의구역 통과 {float((w * caution).sum()):.0f}m")
+    if n_flat:
+        pen += PEN_GRADE * n_flat
+        notes.append(f"도로·철도·하천 평면교차 {n_flat}곳")
     # ---- 설계기준 검토 (KR C-13010 정거장 기울기, KR C-12010 터널 기울기, KR C-02030 기울기 변경점 위치)
     for txt, extra in review_profile(al, prof, s, cls, zones, spirals, ctx) + review_plan(al, zones, ctx.crit):
         notes.append(txt)
         pen += extra
-    return Result(name, al, s, xy, g, z, cls, prof, q, cost, structures, pen, notes)
+    r = Result(name, al, s, xy, g, z, cls, prof, q, cost, structures, pen, notes)
+    r.crossings = crs
+    return r
 
 
 def zone_of(st, al, s1, xy1, half, off):

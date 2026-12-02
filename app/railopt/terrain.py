@@ -437,6 +437,43 @@ def _auto_stations(R, marks, texts, members_used, tol=200.0, pair_gap=400.0):
     return out, by, notes
 
 
+def read_features(docs, st):
+    """노선 통과 분석용 지물: 도로·철도·하천 선, 건물 외곽(닫힌 폴리선). 블록 안 객체는 제외."""
+    pats = {k: list(st.get(k + "_layers", []) or []) for k in ("road", "rail", "river", "building")}
+    out = {k: [] for k in pats}
+    for doc in docs:
+        for e in doc.modelspace():
+            try:
+                lay = e.dxf.layer
+            except Exception:
+                continue
+            kind = next((k for k, p in pats.items() if p and _match(lay, p)), None)
+            if kind is None:
+                continue
+            t = e.dxftype()
+            if kind == "building":
+                pg = _entity_polygon(e)
+                if pg:
+                    out[kind].append([[round(x, 2), round(y, 2)] for x, y in pg])
+                continue
+            if t == "LINE":
+                s, d = e.dxf.start, e.dxf.end
+                pts = [(s.x, s.y), (d.x, d.y)]
+            elif t == "LWPOLYLINE":
+                pts = [(p[0], p[1]) for p in e.get_points("xy")]
+                if e.closed and pts:
+                    pts.append(pts[0])
+            elif t == "POLYLINE" and (e.is_2d_polyline or e.is_3d_polyline):
+                pts = [(v.dxf.location.x, v.dxf.location.y) for v in e.vertices]
+                if e.is_closed and pts:
+                    pts.append(pts[0])
+            else:
+                continue
+            if len(pts) >= 2:
+                out[kind].append([[round(float(x), 2), round(float(y), 2)] for x, y in pts])
+    return out
+
+
 def read_controls(docs, cc):
     res = {"start": None, "end": None, "via": [], "avoid": [], "caution": [], "stations": []}
     st_pts, st_txt = [], []
@@ -587,7 +624,8 @@ def load_terrain(cfg, cache_dir):
     sig = [[str(f), f.stat().st_size, f.stat().st_mtime] for f in files + files_ctrl]
     sig += [res, ic["contour_layers"], ic["spot_layers"],
             [cc.get(k) for k in ("layer_start", "layer_end", "layer_via", "layer_avoid", "layer_caution",
-                                 "layer_station")], _route_layers(cc), cc.get("station_auto", True), "auto-v5"]
+                                 "layer_station")], _route_layers(cc), cc.get("station_auto", True), "auto-v5",
+            [cfg["structure"].get(k) for k in ("road_layers", "rail_layers", "river_layers", "building_layers")], "feat-v1"]
     key = hashlib.md5(json.dumps(sig, ensure_ascii=False).encode()).hexdigest()[:12]
     cache = Path(cache_dir) / f"_dem_{key}.npz"
     if ic.get("use_cache", True) and cache.exists():
@@ -616,6 +654,9 @@ def load_terrain(cfg, cache_dir):
         raise SystemExit("[오류] 등고선의 표고(Z)가 모두 같습니다. 등고선에 높이값(Elevation)이 들어 있는지 확인하세요.")
     dem = build_dem(P, res)
     ctrl = read_controls(docs, cc)
+    ctrl["features"] = read_features(docs, cfg["structure"])
+    nf = {k: len(v) for k, v in ctrl["features"].items()}
+    log(f"  지형도 지물: 도로선 {nf['road']:,}개, 철도선 {nf['rail']:,}개, 하천선 {nf['river']:,}개, 건물 {nf['building']:,}동")
     np.savez_compressed(cache, x0=dem.x0, y0=dem.y0, res=dem.res, Z=dem.Z, valid=dem.valid,
                         ctrl=json.dumps(ctrl, ensure_ascii=False))
     return dem, ctrl

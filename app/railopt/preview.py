@@ -1,5 +1,7 @@
-"""결과 미리보기 PNG (평면: 음영기복도 위 대안, 종단: 대안별 지반선·계획선, TPS 운전곡선)."""
+"""결과 미리보기 PNG (평면: 위성사진 위 대안, 종단: 대안별 지반선·계획선·측점 100m, TPS 운전곡선)."""
+import io
 import math
+import sys
 
 import numpy as np
 import matplotlib
@@ -14,6 +16,7 @@ from .cost import B, T
 plt.rcParams["font.family"] = "Malgun Gothic"
 plt.rcParams["axes.unicode_minus"] = False
 COLS = ["#d62728", "#2ca02c", "#1f77b4", "#9467bd", "#17becf", "#ff7f0e"]
+SAT_ATTR = "위성사진: Esri, Maxar, Earthstar Geographics"
 
 
 def write_tps_png(path, r, title):
@@ -42,17 +45,42 @@ def write_tps_png(path, r, title):
     plt.close(fig)
 
 
-def write_previews(plan_png, prof_png, dem, ctrl, results):
-    allxy = np.vstack([r.xy for r in results])
-    pad = 0.15 * max(np.ptp(allxy[:, 0]), np.ptp(allxy[:, 1]))
-    x0, x1 = allxy[:, 0].min() - pad, allxy[:, 0].max() + pad
-    y0, y1 = allxy[:, 1].min() - pad, allxy[:, 1].max() + pad
+def satellite(x0, y0, x1, y1, crs, width=1600):
+    """도면 좌표(TM) 범위의 위성사진 (Esri World Imagery). 받지 못하면 None.
+    PC 는 urllib, 웹(브라우저 안 Python)은 브라우저 요청으로 받는다."""
+    if not crs or not str(crs).upper().startswith("EPSG:"):
+        return None
+    wkid = str(crs).split(":")[1]
+    w = int(width)
+    h = max(200, min(4000, int(round(w * (y1 - y0) / max(x1 - x0, 1e-9)))))
+    url = ("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export"
+           f"?bbox={x0:.2f},{y0:.2f},{x1:.2f},{y1:.2f}&bboxSR={wkid}&imageSR={wkid}&size={w},{h}&format=png&f=image")
+    try:
+        if sys.platform == "emscripten":
+            from js import XMLHttpRequest
+            req = XMLHttpRequest.new()
+            req.open("GET", url, False)
+            req.responseType = "arraybuffer"
+            req.send(None)
+            if req.status != 200:
+                return None
+            data = bytes(req.response.to_py())
+        else:
+            import urllib.request
+            with urllib.request.urlopen(url, timeout=25) as f:
+                data = f.read()
+        img = plt.imread(io.BytesIO(data), format="png")
+        return img if img.ndim == 3 and img.shape[0] > 10 else None
+    except Exception:
+        return None
+
+
+def _hillshade(ax, dem, x0, x1, y0, y1):
     c0 = max(0, int((x0 - dem.x0) / dem.res)); c1 = min(dem.nx, int((x1 - dem.x0) / dem.res) + 1)
     r0 = max(0, int((y0 - dem.y0) / dem.res)); r1 = min(dem.ny, int((y1 - dem.y0) / dem.res) + 1)
     step = max(1, int(max(c1 - c0, r1 - r0) / 1400))
     Z = dem.Z[r0:r1:step, c0:c1:step].astype(float)
     ext = (dem.x0 + c0 * dem.res, dem.x0 + (c1 - 1) * dem.res, dem.y0 + r0 * dem.res, dem.y0 + (r1 - 1) * dem.res)
-    fig, ax = plt.subplots(figsize=(14, 10))
     ls = LightSource(azdeg=315, altdeg=45)
     ax.imshow(ls.shade(Z, cmap=plt.cm.terrain, vert_exag=2, blend_mode="soft", dx=dem.res * step, dy=dem.res * step),
               extent=ext, origin="lower")
@@ -60,6 +88,25 @@ def write_previews(plan_png, prof_png, dem, ctrl, results):
     cs = ax.contour(X, Y, Z, levels=np.arange(np.floor(Z.min() / 20) * 20, Z.max() + 20, 20),
                     colors="k", linewidths=0.3, alpha=0.4)
     ax.clabel(cs, cs.levels[::5], fontsize=6, fmt="%.0f")
+
+
+def write_previews(plan_png, prof_png, dem, ctrl, results, crs=None, base=0.0):
+    """반환: 평면 배경 ('위성사진' / '음영기복도')."""
+    from .fmt import sta
+    allxy = np.vstack([r.xy for r in results])
+    pad = 0.15 * max(np.ptp(allxy[:, 0]), np.ptp(allxy[:, 1]))
+    x0, x1 = allxy[:, 0].min() - pad, allxy[:, 0].max() + pad
+    y0, y1 = allxy[:, 1].min() - pad, allxy[:, 1].max() + pad
+    img = satellite(x0, y0, x1, y1, crs)
+    fig, ax = plt.subplots(figsize=(14, 10))
+    if img is not None:
+        ax.imshow(img, extent=(x0, x1, y0, y1), origin="upper")
+        ax.text(0.995, 0.005, SAT_ATTR, transform=ax.transAxes, ha="right", va="bottom", fontsize=7, color="w",
+                bbox=dict(fc=(0, 0, 0, 0.4), ec="none", pad=1.5))
+        t_col, b_col, lab_col = "#ffe600", "#00e5ff", "w"
+    else:
+        _hillshade(ax, dem, x0, x1, y0, y1)
+        t_col, b_col, lab_col = "k", "white", "k"
     for p in ctrl["avoid"]:
         ax.add_patch(Polygon(p, closed=True, fc=(1, 0, 0, 0.25), ec="red", hatch="//", lw=1))
     for p in ctrl["caution"]:
@@ -74,35 +121,50 @@ def write_previews(plan_png, prof_png, dem, ctrl, results):
             m = r.cls == k
             if m.any():
                 xy = np.where(m[:, None], r.xy, np.nan)
-                ax.plot(xy[:, 0], xy[:, 1], mk, color="k" if k == T else "white", lw=4 if k == B else 1.2,
-                        alpha=0.8)
+                ax.plot(xy[:, 0], xy[:, 1], mk, color=t_col if k == T else b_col, lw=4 if k == B else 1.6, alpha=0.9)
         ax.plot(r.align.ips[1:-1, 0], r.align.ips[1:-1, 1], "o", color=col, ms=4, mfc="white")
     for key, lab in (("start", "시점"), ("end", "종점")):
         p = ctrl[key]
-        ax.plot(*p, "k^", ms=10)
-        ax.annotate(lab, p, textcoords="offset points", xytext=(6, 6), fontsize=12, weight="bold")
+        ax.plot(*p, "^", color="k" if img is None else "w", mec="k", ms=10)
+        ax.annotate(lab, p, textcoords="offset points", xytext=(6, 6), fontsize=12, weight="bold", color=lab_col)
     ax.set_xlim(x0, x1); ax.set_ylim(y0, y1); ax.set_aspect("equal")
     ax.legend(loc="upper left", fontsize=10, framealpha=0.9)
-    ax.set_title("철도선형 대안 평면 (점선=탐색회랑, 흑색파선=터널, 백색굵은선=교량)")
+    sat = img is not None
+    ax.set_title("철도선형 대안 평면 (" + ("위성사진" if sat else "음영기복도 — 위성사진을 받지 못함")
+                 + f", 점선=탐색회랑, {'황색' if sat else '흑색'}파선=터널, {'청록' if sat else '백색'}굵은선=교량)")
     ax.ticklabel_format(useOffset=False, style="plain")
     fig.tight_layout(); fig.savefig(plan_png, dpi=150); plt.close(fig)
 
-    fig, axs = plt.subplots(len(results), 1, figsize=(14, 3.2 * len(results)), squeeze=False)
+    # ---- 종단: 측점 100m 마다, 도로·철도·하천 교차 위치와 지반고(▼)
+    Lmax = max(r.s[-1] for r in results)
+    fw = float(np.clip(Lmax / 180.0, 14, 60))
+    fig, axs = plt.subplots(len(results), 1, figsize=(fw, 3.8 * len(results)), squeeze=False)
+    kname = {"road": "도로", "rail": "철도", "river": "하천"}
     for n, (ax, r) in enumerate(zip(axs[:, 0], results), 1):
         col = COLS[(n - 1) % len(COLS)]
-        s = r.s / 1000
-        ax.fill_between(s, r.g, r.g.min() - 20, color="#c8b48c", alpha=0.6, lw=0)
+        s = r.s
+        ybot = min(r.g.min(), r.z.min()) - 20
+        ytop = max(r.g.max(), r.z.max()) + 15
+        ax.fill_between(s, r.g, ybot, color="#c8b48c", alpha=0.6, lw=0)
         ax.plot(s, r.g, color="#7a5c2e", lw=1, label="지반선")
         ax.plot(s, r.z, color=col, lw=2, label="계획선")
         for st in r.structures:
-            ax.axvspan(st["s0"] / 1000, st["s1"] / 1000, color="gray" if st["type"] == "터널" else "skyblue",
-                       alpha=0.35)
-            ax.text((st["s0"] + st["s1"]) / 2000, ax.get_ylim()[1] if False else max(r.g.max(), r.z.max()),
-                    f"{st['name']}", ha="center", va="bottom", fontsize=8)
-        ax.plot(r.prof.ks / 1000, r.prof.zs, "o", color=col, ms=3)
+            ax.axvspan(st["s0"], st["s1"], color="gray" if st["type"] == "터널" else "skyblue", alpha=0.35)
+            ax.text((st["s0"] + st["s1"]) / 2, ytop - 3, st["name"], ha="center", va="top", fontsize=8)
+        for c in (getattr(r, "crossings", None) or []):
+            if c["kind"] in kname:
+                ax.axvline(c["sc"], color="#555", lw=0.6, ls=":")
+                ax.plot(c["sc"], c["zr"], "v", color="k", ms=5)
+                ax.text(c["sc"], ybot + 1, kname[c["kind"]], rotation=90, ha="center", va="bottom", fontsize=7)
+        ax.plot(r.prof.ks, r.prof.zs, "o", color=col, ms=3)
+        ticks = np.arange(0, s[-1] + 1e-6, 100.0)
+        ax.set_xticks(ticks)
+        ax.set_xticklabels([sta(v, base, dec=0) for v in ticks], rotation=90, fontsize=7)
+        ax.set_xlim(0, s[-1]); ax.set_ylim(ybot, ytop)
         ax.set_ylabel("표고(m)")
         ax.set_title(f"대안{n} {r.name}: 터널 {r.q['터널연장']:,.0f}m, 교량 {r.q['교량연장']:,.0f}m, "
                      f"최급구배 {np.abs(r.prof.gr).max() * 1000:.1f}‰", fontsize=10, loc="left")
         ax.grid(alpha=0.3)
-    axs[-1, 0].set_xlabel("거리(km)  — 회색: 터널, 하늘색: 교량")
+    axs[-1, 0].set_xlabel("측점 (100m 간격)  — 회색: 터널, 하늘색: 교량, ▼ 도로·철도·하천 지반고")
     fig.tight_layout(); fig.savefig(prof_png, dpi=130); plt.close(fig)
+    return "위성사진" if sat else "음영기복도"

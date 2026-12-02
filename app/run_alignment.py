@@ -79,6 +79,29 @@ def _resolve_crs(cfg, dem):
             log(f"  [경고] {want} 로는 도면이 남한 육지에 오지 않습니다. 자동 판정은 {code}({name}) — {where}")
 
 
+def _log_crossings(results):
+    """노선 통과 분석 결과: 노선이 지형도의 무엇을 어디서 지나고, 어떻게 처리했는지."""
+    from railopt.crossing import describe, KIND_NAME
+    for n, r in enumerate(results, 1):
+        cr = getattr(r, "crossings", None)
+        if not cr:
+            continue
+        cnt = {}
+        for c in cr:
+            cnt[c["kind"]] = cnt.get(c["kind"], 0) + 1
+        bl = sum(c["width"] for c in cr if c["kind"] == "building")
+        log(f"[노선 통과 분석] 대안{n} {r.name}: " + ", ".join(
+            f"{KIND_NAME[k]} {v}곳" for k, v in cnt.items() if k != "building")
+            + (f", 건물 구간 {bl:,.0f}m" if bl else ""))
+        for c in cr:
+            if c["kind"] == "building":
+                cls = r.cls[np.clip(np.searchsorted(r.s, [c["s0"], c["s1"]]), 0, len(r.s) - 1)]
+                how = "지하 통과" if (cls == 2).all() else ("교량" if (cls == 1).all() else "지상 통과(보상)")
+                log(f"    · {describe(c)} → {how}")
+            else:
+                log(f"    · {describe(c)} → {c.get('how')}  (계획고−지반 {c.get('H', 0):+.1f}m)")
+
+
 _PLAN_NOTES = ("정거장 직선구간에 곡선", "완화곡선 길이 부족", "원곡선 길이", "회피구역 통과", "경유점 이격")
 
 
@@ -275,6 +298,7 @@ def main(argv):
     if not results:
         raise SystemExit("[오류] 생성된 대안이 없습니다.")
 
+    _log_crossings(results)
     tps_pngs = {}
     outs = []
     if cfg["tps"]["enabled"]:
@@ -306,7 +330,10 @@ def main(argv):
     if cfg["output"]["preview_png"]:
         from railopt.preview import write_previews
         p1, p2 = _out(out_dir / "미리보기_평면.png"), _out(out_dir / "미리보기_종단.png")
-        write_previews(p1, p2, dem, ctrl, results)
+        bg = write_previews(p1, p2, dem, ctrl, results, crs=cfg["output"].get("crs"),
+                            base=float(cfg["output"].get("start_station", 0.0)))
+        if bg != "위성사진":
+            log("  [안내] 평면 미리보기: 위성사진을 받지 못해(인터넷 연결·좌표계 확인) 음영기복도로 그렸습니다.")
         outs += [p1, p2]
     if cfg["output"].get("google_earth", True) and cfg["output"].get("crs"):
         from railopt.output_kml import write_kmz

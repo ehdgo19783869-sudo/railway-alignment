@@ -61,6 +61,8 @@ def _merge_vips(ks, zs, thr, ok=None):
 
 PEN_ZONE = 1e9      # 정거장 구간 기울기 초과 (원/m) — 사실상 금지
 PEN_TUNNEL = 2e7    # 터널 내 최소 기울기 미달 (원/m) — 강하게 회피
+PEN_CROSS = 1e11    # 도로·철도·하천 평면교차 (교차부 계획고가 금지 범위) — 사실상 금지
+CROSS_PAD = 0.0     # 금지 범위 여유(m). 최종 판정은 종곡선을 넣은 실제 계획고로 다시 확인
 
 
 def _place_knots(Ltot, K, lseg, avoid, fixed=None):
@@ -141,9 +143,11 @@ def _overlap(a, b, zones):
 
 
 def optimize_profile(s, g, mult, z0, z1, crit, cm, lseg, dz, ds, zones=None, zone_grade=None,
-                     knot_avoid=None, tunnel_min=0.0):
+                     knot_avoid=None, tunnel_min=0.0, crossings=None):
     """zones: 정거장 구간 [(s0,s1)] — 기울기 ≤ zone_grade(‰).  knot_avoid: 완화곡선 구간 — VIP 두지 않음.
-    tunnel_min: 터널(깎기 ≥ 터널 판정 깊이) 구간 최소 기울기(‰)."""
+    tunnel_min: 터널(깎기 ≥ 터널 판정 깊이) 구간 최소 기울기(‰).
+    crossings: 교차부 [(측점, 지물 지반고, 금지 하한 lo, 금지 상한 hi, 폭)] — 계획고−지반고 가 (lo, hi) 이면 안 됨
+      (위로 지나면 교량, 아래로 지나면 터널: 평면교차 금지)."""
     Ltot = float(s[-1])
     lseg = max(lseg, crit.min_grade_length)
     K = max(1, int(math.floor(Ltot / lseg + 1e-9)))      # 구배 구간 ≥ 최소길이 (내림)
@@ -187,6 +191,13 @@ def optimize_profile(s, g, mult, z0, z1, crit, cm, lseg, dz, ds, zones=None, zon
         ov = _overlap(a, b, zones)
         if ov > 0:
             C += (PEN_ZONE * ov * (grade > zg + 1e-9))[None, :]
+        for sc, zr, lo, hi, wcr in (crossings or []):
+            if a <= sc < b or (k == K - 1 and sc == b):
+                tc = (sc - a) / Lk
+                Hc = levels[ai][:, None] + (offs * dz)[None, :] * tc - zr
+                bad = (Hc > lo - CROSS_PAD) & (Hc < hi + CROSS_PAD)
+                # 교차 구조물 비용: 위(교량) / 아래(터널)
+                C += PEN_CROSS * bad + np.where(Hc >= 0, cm.c["bridge_per_m"], cm.c["tunnel_per_m"]) * wcr
         if tmin > 0 and ov <= 0:
             # 정거장 구간에 걸친 구배(정거장 평탄구간)는 제외 (지하정거장은 KR C-13010 7.3 에 따라 2‰)
             tl = ((H <= -cm.tunnel_depth) * wts).sum(-1)
@@ -226,6 +237,11 @@ def optimize_profile(s, g, mult, z0, z1, crit, cm, lseg, dz, ds, zones=None, zon
 
     def ok(a, b, za, zb, g1, g2):
         gn = (zb - za) / (b - a)
+        for sc, zr, lo, hi, _ in (crossings or []):          # 병합 후에도 교차부 평면교차 금지
+            if a <= sc <= b:
+                Hc = za + gn * (sc - a) - zr
+                if lo - CROSS_PAD < Hc < hi + CROSS_PAD:
+                    return False
         if _overlap(a, b, zones) > 0:          # 정거장 평탄구간: 정거장 기울기만 확인
             return abs(gn) <= zg + 1e-9
         if tmin > 0:

@@ -204,8 +204,19 @@ def verify_results(results, ctrl, crit, cm, cfg):
         if abs(tot - q["연장"]) > 0.01 * q["연장"] + 1:
             ck.err(a, "S2", f"토공+교량+터널 {tot:.0f}m ≠ 연장 {q['연장']:.0f}m")
         h = r.z - r.g
+        for c in getattr(r, "crossings", None) or []:
+            if c["kind"] == "building" or "H" not in c:
+                continue
+            from .crossing import describe
+            k = r.cls[int(np.argmin(np.abs(r.s - c["sc"])))]
+            if c["lo"] + 0.01 < c["H"] < c["hi"] - 0.01:
+                ck.err(a, "X1", f"{describe(c)}: 평면교차 (계획고−지반 {c['H']:+.1f}m, 위 {c['hi']:g}m 이상 또는 아래 {-c['lo']:g}m 이상 필요)")
+            elif (c["H"] > 0 and k != 1) or (c["H"] < 0 and k != 2):
+                ck.err(a, "X1", f"{describe(c)}: 교차부가 {'교량' if c['H'] > 0 else '터널'}으로 처리되지 않음")
         for st in r.structures:
             m = (r.s >= st["s0"]) & (r.s <= st["s1"])
+            if st.get("reason"):              # 도로·철도·하천 교차 때문에 둔 구조물은 높이 기준과 무관
+                continue
             if st["type"] == "터널" and (-h[m]).max() < cm.tunnel_depth - 1e-6:
                 ck.err(a, "S1", f"{st['name']} 최대 토피 {(-h[m]).max():.1f}m < 터널 기준")
             if st["type"] == "교량" and h[m].max() < cm.bridge_height - 1e-6:

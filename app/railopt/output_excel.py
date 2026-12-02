@@ -195,10 +195,33 @@ def write_excel(path, results, crit, cfg, tps_pngs=None, ck=None):
                [9, 13, 12, 11, 11, 12, 12], [None, None, "0.00", "+0.00;-0.00", "+0.00;-0.00", "0.0", "0.00"])
 
         w = wb.create_sheet(f"대안{n}_구조물")
-        rows = [[st["name"], st["type"], sta(st["s0"], base), sta(st["s1"], base), st["length"], st["hmax"]]
-                for st in r.structures]
-        _table(w, 1, ["번호", "구분", "시작측점", "끝측점", "연장(m)", "최대높이·심도(m)"], rows,
-               [8, 8, 13, 13, 11, 16], [None, None, None, None, "#,##0", "0.0"])
+        rows = [[st["name"], st["type"], sta(st["s0"], base), sta(st["s1"], base), st["length"], st["hmax"],
+                 st.get("reason") or "높이 기준"] for st in r.structures]
+        _table(w, 1, ["번호", "구분", "시작측점", "끝측점", "연장(m)", "최대높이·심도(m)", "사유"], rows,
+               [8, 8, 13, 13, 11, 16, 30], [None, None, None, None, "#,##0", "0.0", None])
+
+        # 노선 통과 분석: 노선이 지형도의 도로·철도·하천·건물을 어디서 지나고 어떻게 처리했는지
+        cr = getattr(r, "crossings", None) or []
+        if cr:
+            from .crossing import KIND_NAME
+            w = wb.create_sheet(f"대안{n}_통과분석")
+            rows = []
+            for c in cr:
+                zc = float(np.interp(c["sc"], r.s, r.z))
+                k = int(r.cls[int(np.argmin(np.abs(r.s - c["sc"])))])
+                if c["kind"] == "building":
+                    a_, b_ = np.searchsorted(r.s, [c["s0"], c["s1"]])
+                    ks = set(int(v) for v in r.cls[max(0, a_ - 1):min(len(r.s), b_ + 1)])
+                    how = "지하 통과" if ks == {2} else ("교량" if ks == {1} else "지상 통과(보상)")
+                    rows.append([KIND_NAME[c["kind"]], sta(c["s0"], base), sta(c["s1"], base), c["width"],
+                                 None, zc, None, how])
+                else:
+                    rows.append([KIND_NAME[c["kind"]], sta(c["s0"], base), sta(c["s1"], base), c["width"],
+                                 c["zr"], zc, c.get("H"), c.get("how") or NAMES[k]])
+            _table(w, 1, ["대상", "시작측점", "끝측점", "폭·길이(m)", "지물 지반고", "계획고", "계획고−지반(m)", "처리"],
+                   rows, [8, 13, 13, 11, 12, 10, 14, 20],
+                   [None, None, None, "0.0", "0.00", "0.00", "+0.0;-0.0", None])
+            w.freeze_panes = "A2"
 
         w = wb.create_sheet(f"대안{n}_측점")
         step = float(cfg["output"]["station_interval"])
