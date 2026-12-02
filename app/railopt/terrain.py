@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -292,24 +293,181 @@ def _route_layers(cc):
     return [v] if isinstance(v, str) else list(v)
 
 
+# ---------------------------------------------------------------- 노선 선·정거장 표시 자동 인식
+# 사람마다 정거장을 다르게 표시하므로(짧은 가로선, 원, 블록, 점, 사각형, 역명 글자만 등) 노선 선 주변에서 모두 찾습니다.
+_STA_LAYER = re.compile(r"정거장|정차장|STATION|역명|역사|^역|_역|역_|^STA", re.I)
+_STA_TEXT = re.compile(r"(역|정거장|정차장|신호장|STA\.?|STATION)\s*(\(.*\))?\s*$|^\s*STA", re.I)
+_NOT_NAME = re.compile(r"^[\s\d.,+~:/()kKmM-]*$")      # 측점·숫자·좌표 같은 글자는 역명으로 쓰지 않음
+
+
+def _plen(pts):
+    return float(sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts[:-1], pts[1:])))
+
+
+def _chain(segs, tol=1.0):
+    """끝점이 맞닿은 선들을 이어 하나의 노선으로 (여러 LINE 으로 나눠 그린 경우). 그린 순서의 방향 유지."""
+    segs = [list(s) for s in segs]
+    used = [False] * len(segs)
+    out = []
+    near = lambda a, b: math.hypot(a[0] - b[0], a[1] - b[1]) <= tol
+    for i in range(len(segs)):
+        if used[i]:
+            continue
+        used[i] = True
+        ch, members = list(segs[i]), [i]
+        grown = True
+        while grown:
+            grown = False
+            for j in range(len(segs)):
+                if used[j]:
+                    continue
+                s = segs[j]
+                if near(ch[-1], s[0]):
+                    ch += s[1:]
+                elif near(ch[-1], s[-1]):
+                    ch += s[::-1][1:]
+                elif near(ch[0], s[-1]):
+                    ch = s[:-1] + ch
+                elif near(ch[0], s[0]):
+                    ch = s[::-1][:-1] + ch
+                else:
+                    continue
+                used[j] = True
+                members.append(j)
+                grown = True
+        out.append((ch, members))
+    return out
+
+
+def _project(R, cum, p):
+    """점 p 를 노선(꼭짓점 R)에 투영 → (거리, 측점, 발점)."""
+    a, b = R[:-1], R[1:]
+    ab = b - a
+    t = np.clip(((p - a) * ab).sum(1) / np.maximum((ab * ab).sum(1), 1e-12), 0, 1)
+    foot = a + ab * t[:, None]
+    d = np.hypot(*(foot - p).T)
+    i = int(np.argmin(d))
+    return float(d[i]), float(cum[i] + t[i] * math.hypot(*ab[i])), foot[i]
+
+
+def _cross(R, cum, s):
+    """짧은 선 s 가 노선과 만나는 점 (측점, 점) 또는 None. 노선과 거의 나란한 선은 제외."""
+    p, q = np.asarray(s[0], float), np.asarray(s[-1], float)
+    best = None
+    for i in range(len(R) - 1):
+        a, b = R[i], R[i + 1]
+        r, u = b - a, q - p
+        den = r[0] * u[1] - r[1] * u[0]
+        nr, nu = math.hypot(*r), math.hypot(*u)
+        if nr < 1e-9 or nu < 1e-9 or abs(den) / (nr * nu) < 0.5:       # 30° 미만 → 나란한 선
+            continue
+        w = p - a
+        t = (w[0] * u[1] - w[1] * u[0]) / den
+        v = (w[0] * r[1] - w[1] * r[0]) / den
+        tol_t, tol_v = 30.0 / nr, 30.0 / nu                            # 30m 못 미치거나 넘친 것도 인정
+        if -tol_t <= t <= 1 + tol_t and -tol_v <= v <= 1 + tol_v:
+            t = min(max(t, 0.0), 1.0)
+            pt = a + r * t
+            best = (float(cum[i] + t * nr), pt)
+            break
+    return best
+
+
+def _auto_stations(R, marks, texts, members_used, tol=200.0):
+    """노선 R 주변의 표시들을 정거장으로. 반환: [{'name','xy','by'}], 인식 내역."""
+    R = np.asarray(R, float)
+    cum = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(R, axis=0).T))])
+    L = cum[-1]
+    cands = []                                   # (측점, xy, 방식)
+    for m in marks:
+        kind = m[0]
+        if kind == "pt":
+            d, sv, _ = _project(R, cum, np.asarray(m[1], float))
+            if d <= tol:
+                cands.append((sv, list(m[1]), m[2]))
+        elif kind == "seg":
+            if m[2] in members_used or _plen(m[1]) > 1000:
+                continue
+            c = _cross(R, cum, m[1])
+            if c:
+                cands.append((c[0], [float(c[1][0]), float(c[1][1])], "짧은 선"))
+        elif kind == "poly":
+            d, sv, _ = _project(R, cum, np.asarray(m[1], float))
+            if d <= tol and m[2] <= 1000:
+                cands.append((sv, list(m[1]), "도형"))
+    # 표시 없이 역명 글자만 쓴 경우: 역명처럼 보이는 글자를 노선에 투영
+    named = [(np.asarray(xy, float), t) for xy, t in texts if not _NOT_NAME.match(t)]
+    for xy, t in named:
+        if not _STA_TEXT.search(t):
+            continue
+        d, sv, foot = _project(R, cum, xy)
+        if d <= 2.5 * tol and not any(abs(sv - c[0]) <= 300 for c in cands):
+            cands.append((sv, [float(foot[0]), float(foot[1])], "역명 글자"))
+    cands.sort(key=lambda c: c[0])
+    # 같은 역을 여러 방식으로 표시한 경우(원 + 가로선 등) 하나로
+    groups = []
+    for c in cands:
+        if groups and c[0] - groups[-1][-1][0] <= 150:
+            groups[-1].append(c)
+        else:
+            groups.append([c])
+    out, by = [], {}
+    for k, g in enumerate(groups, 1):
+        pri = {"짧은 선": 0, "원": 1, "점": 1, "블록": 1, "도형": 2, "역명 글자": 3}
+        sv, xy, how = min(g, key=lambda c: pri.get(c[2], 9))
+        p = np.asarray(xy, float)
+        name, best = None, None
+        for q, t in named:                       # 가장 가까운 글자(역명처럼 보이면 우선)를 이름으로
+            d = math.hypot(*(q - p)) * (0.5 if _STA_TEXT.search(t) else 1.0)
+            if d <= 600 and (best is None or d < best):
+                name, best = t.strip(), d
+        nm = name or ("시점" if sv < 300 else "종점" if sv > L - 300 else f"정거장{k}")
+        out.append({"name": nm, "xy": [float(xy[0]), float(xy[1])], "by": how})
+        by[how] = by.get(how, 0) + 1
+    return out, by
+
+
 def read_controls(docs, cc):
     res = {"start": None, "end": None, "via": [], "avoid": [], "caution": [], "stations": []}
     st_pts, st_txt = [], []
     route_lays = _route_layers(cc)
-    routes = []          # (레이어 우선순위, -길이, 꼭짓점)
+    lines = []           # 노선 레이어의 열린 선 (레이어 우선순위, 꼭짓점)
+    marks, texts = [], []   # 정거장 자동 인식 후보 (노선 레이어 + 정거장처럼 보이는 레이어)
     for doc in docs:
         for e in doc.modelspace():
             try:
                 lay = e.dxf.layer
             except Exception:
                 continue
-            if lay in route_lays:
+            on_route = lay in route_lays
+            if on_route or (lay != cc.get("layer_station") and _STA_LAYER.search(lay)):
+                t = e.dxftype()
                 pts = _entity_line(e)
                 if pts:
-                    L = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts[:-1], pts[1:]))
-                    if L > 0:
-                        routes.append((route_lays.index(lay), -L, pts, lay))
-                continue
+                    if on_route:
+                        lines.append((route_lays.index(lay), pts, lay))
+                        marks.append(("seg", pts, len(lines) - 1))
+                    else:
+                        marks.append(("seg", pts, None))
+                elif t in ("CIRCLE", "ARC", "ELLIPSE"):
+                    c = e.dxf.center
+                    marks.append(("pt", [float(c.x), float(c.y)], "원"))
+                elif t == "POINT":
+                    marks.append(("pt", _entity_point(e), "점"))
+                elif t == "INSERT":
+                    marks.append(("pt", _entity_point(e), "블록"))
+                elif t in ("TEXT", "MTEXT"):
+                    txt = (e.dxf.text if t == "TEXT" else e.plain_text()).strip()
+                    if txt:
+                        v = e.dxf.insert
+                        texts.append(([float(v.x), float(v.y)], txt))
+                else:
+                    pg = _entity_polygon(e)
+                    if pg:
+                        a = np.asarray(pg)
+                        marks.append(("poly", a.mean(0).tolist(), float(np.ptp(a, 0).max())))
+                if on_route:
+                    continue
             if lay == cc.get("layer_station"):
                 t = e.dxftype()
                 if t in ("TEXT", "MTEXT"):
@@ -349,15 +507,37 @@ def read_controls(docs, cc):
             res["stations"].append({"name": name, "xy": p})
     else:
         res["stations"] = [{"name": t, "xy": q} for q, t in st_txt]
-    # 시·종점 점이 없으면 노선 레이어의 선(LINE/폴리선) 양 끝을 사용 (여러 개면 우선 레이어 → 가장 긴 선)
-    if routes and (res["start"] is None or res["end"] is None):
-        _, negL, pts, lay = min(routes, key=lambda r: (r[0], r[1]))
+    # 노선 선: 끝이 맞닿은 선은 잇고, 우선 레이어 → 가장 긴 것
+    route = None
+    if lines:
+        best = None
+        for pri in sorted({p for p, _, _ in lines}):
+            idx = [i for i, (p, _, _) in enumerate(lines) if p == pri]
+            for ch, mem in _chain([lines[i][1] for i in idx]):
+                L = _plen(ch)
+                if L > 0 and (best is None or L > best[0]):
+                    best = (L, ch, {idx[m] for m in mem}, lines[idx[0]][2])
+            if best:
+                break
+        route = best
+    # 시·종점 점이 없으면 노선 선의 양 끝을 사용
+    if route and (res["start"] is None or res["end"] is None):
+        L, ch, mem, lay = route
         if res["start"] is None:
-            res["start"] = list(pts[0])
+            res["start"] = list(ch[0])
         if res["end"] is None:
-            res["end"] = list(pts[-1])
-        res["route_note"] = (f"'{lay}' 레이어의 선(길이 {-negL / 1000:.2f}km) 양 끝을 시·종점으로 사용"
-                             + (f" — 선 {len(routes)}개 중 가장 긴 것" if len(routes) > 1 else ""))
+            res["end"] = list(ch[-1])
+        n_ch = len(mem)
+        res["route_note"] = (f"'{lay}' 레이어의 선(길이 {L / 1000:.2f}km"
+                             + (f", 선 {n_ch}개를 이어서" if n_ch > 1 else "") + ") 양 끝을 시·종점으로 사용")
+    # 정거장 레이어에 아무것도 없으면 노선 선 주변의 표시(짧은 선·원·블록·점·도형·역명 글자)로 자동 인식
+    if route and not res["stations"] and cc.get("station_auto", True):
+        sts, by = _auto_stations(route[1], marks, texts, route[2])
+        if sts:
+            res["stations"] = [{"name": s["name"], "xy": s["xy"]} for s in sts]
+            res["station_note"] = (f"정거장 자동 인식 {len(sts)}개 ("
+                                   + ", ".join(f"{k} {v}" for k, v in by.items()) + "): "
+                                   + ", ".join(s["name"] for s in sts))
     return res
 
 
@@ -394,7 +574,7 @@ def load_terrain(cfg, cache_dir):
     sig = [[str(f), f.stat().st_size, f.stat().st_mtime] for f in files + files_ctrl]
     sig += [res, ic["contour_layers"], ic["spot_layers"],
             [cc.get(k) for k in ("layer_start", "layer_end", "layer_via", "layer_avoid", "layer_caution",
-                                 "layer_station")], _route_layers(cc)]
+                                 "layer_station")], _route_layers(cc), cc.get("station_auto", True), "auto-v2"]
     key = hashlib.md5(json.dumps(sig, ensure_ascii=False).encode()).hexdigest()[:12]
     cache = Path(cache_dir) / f"_dem_{key}.npz"
     if ic.get("use_cache", True) and cache.exists():

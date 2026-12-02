@@ -222,7 +222,7 @@ tr.best td { background: var(--accent-soft); }
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const VERSION = "2026-12-01-1759";
+const VERSION = "2026-12-02-0900";
 const worker = new Worker("worker.js?" + VERSION);
 let INFO = null;            // 설정 항목·기본값·프리셋
 let cfg = null;             // 현재 설정 (엔진 형식)
@@ -388,7 +388,7 @@ function renderForm(invalid = new Set()) {
     if (f.kind === "files" || (f.kind === "file" && key === "input.control_file")) {
       ctl = fileControl(f.key === "terrain_files" ? "terrain_files" : "control_file", id, f.kind === "files");
       help.textContent = f.kind === "files"
-        ? "수치지형도 DXF (여러 도엽 가능). DWG 는 AutoCAD 에서 DXF 로 저장해 넣으세요."
+        ? "수치지형도 DXF (여러 도엽 가능). 도면 0 레이어에 시점→종점 방향 선 하나만 그으면 시·종점이 잡히고, 선 위 정거장 표시(짧은 선·원·블록·'○○역' 글자)는 알아서 인식합니다. DWG 는 DXF 로 저장해 넣으세요."
         : "시·종점·정거장을 별도 도면에 그렸을 때만";
     } else if (f.kind === "bool") {
       ctl = document.createElement("input"); ctl.type = "checkbox"; ctl.id = id;
@@ -517,7 +517,7 @@ $("btnSample").onclick = async () => {
     const r = await call("toml_load", { text: t });
     cfg = r.cfg; loadCfgToTexts(); saveDraft();
     activeTab = 0; renderTabs(); renderForm();
-    addLog("샘플(가상 지형, 약 14×9km) 을 채웠습니다. ▶ 실행을 누르세요.");
+    addLog("샘플(가상 지형, 약 14×9km)을 채웠습니다. 0 레이어에 노선 선 하나와 정거장 가로선·역명만 그린 도면입니다. ▶ 실행을 누르세요.");
   } catch (e) { addLog("[오류] 샘플을 불러오지 못했습니다: " + e.message, true); }
   $("btnSample").disabled = false;
 };

@@ -108,6 +108,8 @@ def main(argv):
                 ctrl["via"].append(list(p))
     if ctrl.get("route_note") and not (cc["start"] and cc["end"]):
         log(f"  {ctrl['route_note']}")
+    if ctrl.get("station_note") and not cc["stations"]:
+        log(f"  {ctrl['station_note']}")
     if not ctrl["start"] or not ctrl["end"]:
         lays = ", ".join(f"'{x}'" for x in (cc.get("layer_route") or []))
         raise SystemExit("[오류] 시점/종점을 찾지 못했습니다. 다음 중 하나만 하면 됩니다.\n"
