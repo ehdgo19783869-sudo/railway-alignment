@@ -139,6 +139,13 @@ def main(argv):
         + f" / 정거장 기울기 ≤ {float(cfg['control'].get('station_max_grade', 2.0)):g}‰"
         + f", 터널 기울기 ≥ {float(cfg['criteria'].get('tunnel_min_grade', 0)):g}‰")
 
+    from railopt.config import station_length
+    _Lst = station_length(cfg)
+    _tr = cfg["tps"]["train"]
+    log(f"[정거장] 직선(승강장) 길이 {_Lst:.0f}m" + (
+        f" = 열차 길이 {float(_tr['train_length_m']):g}m({_tr.get('name', '')}) + 정차 여유 "
+        f"{float(cfg['control'].get('platform_margin', 10)):g}m, 10m 단위 올림"
+        if not float(cfg["control"].get("station_straight", 0) or 0) else " (설정값)"))
     log("[1/5] 지형 읽기")
     dem, ctrl = load_terrain(cfg, out_dir)
     cc = cfg["control"]

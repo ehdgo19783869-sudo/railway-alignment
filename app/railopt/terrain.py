@@ -424,40 +424,11 @@ def _auto_stations(R, marks, texts, members_used, tol=200.0, pair_gap=400.0):
                 name, best = t.strip(), d
         items.append({"sv": sv, "xy": [float(xy[0]), float(xy[1])], "by": how, "name": name})
 
-    def at(sv):
-        i = int(np.clip(np.searchsorted(cum, sv) - 1, 0, len(R) - 2))
-        t = (sv - cum[i]) / max(cum[i + 1] - cum[i], 1e-9)
-        p = R[i] + (R[i + 1] - R[i]) * t
-        return [float(p[0]), float(p[1])]
-
-    # 표시 두 개가 pair_gap 보다 가까우면 정거장 하나의 양 끝(승강장 시·종단)으로 봄 — 두 역이 그렇게 붙을 수는 없음
-    merged, i, notes = [], 0, []
-    while i < len(items):
-        a = items[i]
-        b = items[i + 1] if i + 1 < len(items) else None
-        if b and b["sv"] - a["sv"] < pair_gap and not (a["name"] and b["name"] and a["name"] != b["name"]):
-            c = (a["sv"] + b["sv"]) / 2
-            merged.append({"sv": c, "xy": at(c), "by": a["by"], "name": a["name"] or b["name"],
-                           "span": [a["xy"], b["xy"]]})
-            notes.append(f"표시 2개({b['sv'] - a['sv']:.0f}m 간격)를 정거장 하나의 양 끝으로 봄")
-            i += 2
-        else:
-            merged.append(a)
-            i += 1
-    # 시·종점 가까이(300m 이내) 표시 하나 → 그 표시부터 시·종점까지를 종착 정거장으로 봄
-    for m in merged:
-        if "span" in m:
-            continue
-        if 20 < m["sv"] < 300:
-            m["span"] = [[float(R[0][0]), float(R[0][1])], m["xy"]]
-            notes.append(f"시점 쪽 표시({m['sv']:.0f}m)~시점을 종착 정거장으로 봄")
-        elif L - 300 < m["sv"] < L - 20:
-            m["span"] = [m["xy"], [float(R[-1][0]), float(R[-1][1])]]
-            notes.append(f"종점 쪽 표시(종점 앞 {L - m['sv']:.0f}m)~종점을 종착 정거장으로 봄")
+    merged, notes = items, []          # 표시 하나 = 정거장 하나 (짧은 선은 노선과 만나는 점이 정거장 중심)
     out, by = [], {}
     for k, m in enumerate(merged, 1):
         sv = m["sv"]
-        nm = m["name"] or ("시점" if sv < 300 else "종점" if sv > L - 300 else f"정거장{k}")
+        nm = m["name"] or ("시점" if sv < 50 else "종점" if sv > L - 50 else f"정거장{k}")
         d = {"name": nm, "xy": m["xy"], "by": m["by"]}
         if "span" in m:
             d["span"] = m["span"]
@@ -616,7 +587,7 @@ def load_terrain(cfg, cache_dir):
     sig = [[str(f), f.stat().st_size, f.stat().st_mtime] for f in files + files_ctrl]
     sig += [res, ic["contour_layers"], ic["spot_layers"],
             [cc.get(k) for k in ("layer_start", "layer_end", "layer_via", "layer_avoid", "layer_caution",
-                                 "layer_station")], _route_layers(cc), cc.get("station_auto", True), "auto-v4"]
+                                 "layer_station")], _route_layers(cc), cc.get("station_auto", True), "auto-v5"]
     key = hashlib.md5(json.dumps(sig, ensure_ascii=False).encode()).hexdigest()[:12]
     cache = Path(cache_dir) / f"_dem_{key}.npz"
     if ic.get("use_cache", True) and cache.exists():

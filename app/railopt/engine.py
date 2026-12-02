@@ -46,7 +46,8 @@ class Context:
         self.avoid = [MPath(np.asarray(p)) for p in ctrl["avoid"]]
         self.via = [np.asarray(p, float) for p in ctrl["via"]]
         self.via_tol = float(cfg["control"].get("via_tolerance", 50.0))
-        self.station_straight = float(cfg["control"].get("station_straight", 200.0))
+        from .config import station_length
+        self.station_straight = station_length(cfg)
         self.station_grade = float(cfg["control"].get("station_max_grade", 2.0))
         self.station_offset = float(cfg["tps"].get("station_max_offset", 300.0))
         self.tunnel_min = float(cfg["criteria"].get("tunnel_min_grade", 3.0))

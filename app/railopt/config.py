@@ -1,5 +1,6 @@
 """설정 파일(config.toml) 읽기와 기본값."""
 import copy
+import math
 import tomllib
 from pathlib import Path
 
@@ -31,7 +32,8 @@ DEFAULTS = {
         "stations": [],
         "stations_as_via": True,
         "via_tolerance": 50.0,
-        "station_straight": 200.0,
+        "station_straight": 0.0,
+        "platform_margin": 10.0,
         "station_max_grade": 2.0,
         "start_name": "시점",
         "end_name": "종점",
@@ -174,6 +176,17 @@ def load_config(path):
     cfg["_base"] = path.resolve().parent
     cfg["_warnings"] = [f"알 수 없는 설정 항목(오타?): {k}" for k in unknown_keys(user, DEFAULTS)]
     return cfg
+
+
+def station_length(cfg):
+    """정거장 직선(승강장) 길이 m. 설정값이 0 이면 열차 길이 + 정차 여유를 10m 단위로 올림."""
+    cc = cfg["control"]
+    v = float(cc.get("station_straight", 0) or 0)
+    if v > 0:
+        return v
+    Lt = float(cfg.get("tps", {}).get("train", {}).get("train_length_m", 140.0))
+    m = float(cc.get("platform_margin", 10.0) or 0)
+    return math.ceil((Lt + m) / 10.0 - 1e-9) * 10.0
 
 
 def default_config():

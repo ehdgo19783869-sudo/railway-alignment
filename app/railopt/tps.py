@@ -113,6 +113,9 @@ def _station_list(r, ctrl, tc, cc):
     s5, xy5 = r.align.sample(5.0)
     L = r.align.length
     start, end, mids, notes = cc["start_name"], cc["end_name"], [], []
+    s_start, s_end = 0.0, L          # 시·종점 쪽 정거장이 있으면 그 중심에 정차
+    from .config import station_length
+    Lst = station_length({"control": cc, "tps": tc})   # 정거장 길이: 이보다 가까우면 같은 역(시·종점)
     for st in ctrl.get("stations", []):
         p = np.asarray(st["xy"], float)
         d = np.hypot(*(xy5 - p).T)
@@ -121,23 +124,23 @@ def _station_list(r, ctrl, tc, cc):
             notes.append(f"정거장 '{st['name']}' 이 선형에서 {d[i]:.0f}m 떨어져 제외")
             continue
         sv = float(s5[i])
-        if sv < 300.0:                 # 시·종점에 붙은 정거장은 시·종점 이름으로 사용
-            start = st["name"]
-        elif sv > L - 300.0:
-            end = st["name"]
+        if sv < Lst:                   # 시·종점에 붙은 정거장 = 시·종착역 (그 중심에 정차)
+            start, s_start = st["name"], sv
+        elif sv > L - Lst:
+            end, s_end = st["name"], sv
         else:
             mids.append((st["name"], sv))
     mids.sort(key=lambda x: x[1])
-    out = [(start, 0.0)]
+    out = [(start, s_start)]
     for name, sv in mids:
-        if sv - out[-1][1] < 300.0:
-            notes.append(f"정거장 '{name}' 이 앞 역과 300m 이내라 제외")
+        if sv - out[-1][1] < Lst:
+            notes.append(f"정거장 '{name}' 이 앞 역과 {Lst:.0f}m(정거장 길이) 이내라 제외")
             continue
         out.append((name, sv))
-    if L - out[-1][1] < 300.0 and len(out) > 1:
-        notes.append(f"정거장 '{out[-1][0]}' 이 종점과 300m 이내라 제외")
+    if s_end - out[-1][1] < Lst and len(out) > 1:
+        notes.append(f"정거장 '{out[-1][0]}' 이 종점과 {Lst:.0f}m(정거장 길이) 이내라 제외")
         out.pop()
-    out.append((end, L))
+    out.append((end, s_end))
     return out, notes
 
 

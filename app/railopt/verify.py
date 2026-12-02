@@ -7,6 +7,8 @@
 import math
 
 import numpy as np
+
+from .config import station_length
 from matplotlib.path import Path as MPath
 
 from .cost import E, B, T
@@ -94,7 +96,7 @@ def verify_results(results, ctrl, crit, cm, cfg):
                     a, "H7", f"IP.{i} 원곡선 {c.arc_len:.0f}m < 최소 {crit.arc_min:.0f}m (제9조)")
         s1 = np.arange(0, al.length, 1.0)
         xy1 = al.xy_at(s1)
-        half = max(float(cc.get("station_straight", 200.0)), 1.0) / 2
+        half = max(station_length(cfg), 1.0) / 2
         off = float(cfg["tps"].get("station_max_offset", 300.0))
         from .engine import zone_of
         for st in ctrl.get("stations", []):
@@ -135,7 +137,7 @@ def verify_results(results, ctrl, crit, cm, cfg):
         # ---------------- 설계기준 (KR C-13010 / C-12010 / C-02030)
         s1 = np.arange(0, al.length, 1.0)
         xy1 = al.xy_at(s1)
-        half = max(float(cc.get("station_straight", 200.0)), 1.0) / 2
+        half = max(station_length(cfg), 1.0) / 2
         zlim = float(cc.get("station_max_grade", 2.0))
         off = float(cfg["tps"].get("station_max_offset", 300.0))
         in_st = np.zeros(len(s1), bool)     # 정거장 평탄구간 (종곡선 여유 포함) — V7 제외용
@@ -222,8 +224,11 @@ def verify_results(results, ctrl, crit, cm, cfg):
             if tp.v.max() > tp.train.vmax + 0.1:
                 ck.err(a, "T1", "운행속도가 차량 최고속도 초과")
             segs = tp.segments
-            if abs(segs[0].s0) > 5.01 or abs(segs[-1].s1 - al.length) > 5.01:
-                ck.err(a, "T2", "TPS 구간이 시·종점과 맞지 않음")
+            # 첫·끝 정차 위치 = 시·종점, 또는 그 가까이 있는 정거장(시·종착역) 중심
+            s_first, s_last = tp.stations[0][1], tp.stations[-1][1]
+            if abs(segs[0].s0 - s_first) > 5.01 or abs(segs[-1].s1 - s_last) > 5.01 \
+                    or s_first > al.length / 2 or s_last < al.length / 2:
+                ck.err(a, "T2", "TPS 구간이 시·종점(시·종착역)과 맞지 않음")
             for i, sg in enumerate(segs):
                 if i and abs(sg.s0 - segs[i - 1].s1) > 1e-6:
                     ck.err(a, "T2", f"{sg.frm}: 구간 불연속")
