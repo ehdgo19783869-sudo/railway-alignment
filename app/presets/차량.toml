@@ -1,93 +1,99 @@
 # ==========================================================
-#  TPS 차량 프리셋 — 설정창 [TPS 차량] 탭의 목록에 나타납니다.
-#  ※ 아래 값은 계산 확인용 예시입니다. 실제 차량 제원서(견인력 곡선, 주행저항식, 편성 중량)로 바꾸세요.
-#  블록을 복사해서 회사에서 쓰는 차량을 자유롭게 추가할 수 있습니다.
+#  TPS 차량 프리셋 — 설정창 [TPS 차량] 탭의 목록에서 고릅니다.
+#  기본 3종: EMU-180 · EMU-160 · KTX-산천 (2026.12 공개 제원 기준)
+#  - 공개 제원에 없는 값(주행저항식, 기동 견인력 일부, 중량 일부)은 아래 근거로 산정했습니다.
+#  - 실제 차량 제원서(견인력 곡선, 주행저항식, 편성 중량)를 받으면 값을 바꾸세요.
+#  - 회사에서 쓰는 차량은 [[preset]] 블록을 복사해서 아래에 추가하면 됩니다.
+#
+#  공통 산정 기준
+#  - 중량: 공차중량 + 정원 × 65kg (만차)
+#  - 동륜 출력: 편성(전동기) 출력 × 0.95 (치차 효율)
+#  - 기동 견인력: 가속도 × 중량 × (1 + 관성계수)
+#  - 관성계수: 전동차 0.088, KTX 0.09 (Geo-TPS 매뉴얼)
+#  - 전동차 주행저항식 (국내 전동차 TPS 식):
+#      R(kgf) = (1.65 + 0.0247·V)·W + (0.028 + 0.0078·(n−1))·V²
+#      W: 열차중량(t), n: 량수, V: km/h → N 단위로 바꿔 A·B·C 에 넣음
 # ==========================================================
 
 [[preset]]
-name = "EMU-150급 6량 (예시값)"
+name = "EMU-180 (GTX-A형 8량)"
 [preset.train]
-name = "EMU-150급 6량 (예시값)"
-vmax = 150
-mass_t = 300
+name = "EMU-180 (GTX-A형 8량)"
+# 출처: GTX-A 차량소개(gtx-a.com), 나무위키 GTX-A 차량 제원
+#   영업 180 / 설계 198 km/h, 8량 4M4T, 편성출력 6,240kW(390kW×16),
+#   가속도 2.5km/h/s, 감속도 상용 3.0 · 비상 4.0km/h/s, 정원 1,062명, 차장 TC 20.67m · M/T 19.5m
+# 산정: 공차중량 미공개 → 알루미늄 차체 평균 38t/량 × 8 = 304t (추정) + 1,062명 × 65kg = 373t
+#   0→100km/h 약 41초(공차) — 공개된 '제로백 약 40초'와 맞음
+vmax = 180
+mass_t = 373
 rot_factor = 0.088
-max_tractive_kN = 200
-power_kW = 2600
-davis_A_N = 3000
-davis_B_N_per_kmh = 40
-davis_C_N_per_kmh2 = 0.6
-brake_decel = 0.8
-eta_traction = 0.85
-eta_regen = 0.75
-regen_power_kW = 2000
-aux_kW = 150
-train_length_m = 140
-motor_ratio = 0.5
-accel_max = 0
-start_resistance = 3
-
-[[preset]]
-name = "EMU-260급 6량 (예시값)"
-[preset.train]
-name = "EMU-260급 6량 (예시값)"
-vmax = 260
-mass_t = 380
-rot_factor = 0.088
-max_tractive_kN = 230
-power_kW = 6000
-davis_A_N = 3500
-davis_B_N_per_kmh = 45
-davis_C_N_per_kmh2 = 0.75
-brake_decel = 0.8
-eta_traction = 0.87
-eta_regen = 0.78
-regen_power_kW = 4000
-aux_kW = 200
-train_length_m = 140
-motor_ratio = 0.5
-accel_max = 0
-start_resistance = 3
-
-[[preset]]
-name = "광역 전동차 10량 (예시값)"
-[preset.train]
-name = "광역 전동차 10량 (예시값)"
-vmax = 120
-mass_t = 450
-rot_factor = 0.088
-max_tractive_kN = 300
-power_kW = 3200
-davis_A_N = 4000
-davis_B_N_per_kmh = 50
-davis_C_N_per_kmh2 = 0.9
-brake_decel = 0.9
-eta_traction = 0.85
-eta_regen = 0.75
-regen_power_kW = 2500
+max_tractive_kN = 280
+power_kW = 5930
+davis_A_N = 6037
+davis_B_N_per_kmh = 90.4
+davis_C_N_per_kmh2 = 0.81
+brake_decel = 0.83
+eta_traction = 0.88
+eta_regen = 0.8
+regen_power_kW = 5000
 aux_kW = 250
-train_length_m = 200
+train_length_m = 158.3
 motor_ratio = 0.5
-accel_max = 0
+accel_max = 0.69
 start_resistance = 3
 
 [[preset]]
-name = "전기기관차 화물열차 (예시값)"
+name = "EMU-160 (ITX-새마을형 6량)"
 [preset.train]
-name = "전기기관차 화물열차 (예시값)"
-vmax = 120
-mass_t = 1500
-rot_factor = 0.05
-max_tractive_kN = 400
-power_kW = 5000
-davis_A_N = 12000
-davis_B_N_per_kmh = 60
-davis_C_N_per_kmh2 = 1.5
-brake_decel = 0.4
-eta_traction = 0.85
-eta_regen = 0.7
-regen_power_kW = 3000
-aux_kW = 50
-train_length_m = 600
-motor_ratio = 0.08
+name = "EMU-160 (ITX-새마을형 6량)"
+# 출처: 한국철도공사 홍보센터 ITX-새마을, 나무위키 ITX-새마을/차량 제원
+#   영업 150 / 설계 165 km/h, 6량 3M3T, 편성출력 3,000kW, 중량 267t, 열차장 145m, 376석,
+#   기동 가속도 2.5km/h/s(65km/h까지), 감속도 상용 3.0 · 비상 4.0km/h/s
+# 산정: 'EMU-160' 이라는 공식 차종은 없어 160km/h급 간선형 전동차인 ITX-새마을 제원을 쓰고
+#   최고속도를 160km/h로 둠. 중량 267t + 376명 × 65kg = 291t
+vmax = 160
+mass_t = 291
+rot_factor = 0.088
+max_tractive_kN = 220
+power_kW = 2850
+davis_A_N = 4710
+davis_B_N_per_kmh = 70.5
+davis_C_N_per_kmh2 = 0.657
+brake_decel = 0.83
+eta_traction = 0.87
+eta_regen = 0.8
+regen_power_kW = 2500
+aux_kW = 150
+train_length_m = 145
+motor_ratio = 0.5
+accel_max = 0.69
+start_resistance = 3
+
+[[preset]]
+name = "KTX-산천 (10량)"
+[preset.train]
+name = "KTX-산천 (10량)"
+# 출처: 위키백과 KTX-산천(한·영), 한국철도공사 홍보센터 KTX-산천, 국토교통부 보도자료
+#   영업 305 / 설계 330 km/h, 10량 2동력차+8객차, 편성출력 8,800kW(1,100kW×8),
+#   중량 공차 406t · 만차 441t (120000호대 이후), 편성길이 201m,
+#   기동 견인력 210kN, 상용 감속도 2.7km/h/s, 0→300km/h 316초(16.4km)
+# 산정: 주행저항식 미공개 → A 1.0kgf/t, B 0.012kgf/t/(km/h) 로 두고
+#   C 는 공차 기준 0→300km/h 약 310초·16.8km 가 되도록 맞춤 (공개값 316초·16.4km)
+#   점착 동력축 8/40축 ≈ 중량의 30%
+vmax = 305
+mass_t = 441
+rot_factor = 0.09
+max_tractive_kN = 210
+power_kW = 8800
+davis_A_N = 4326
+davis_B_N_per_kmh = 51.9
+davis_C_N_per_kmh2 = 0.56
+brake_decel = 0.75
+eta_traction = 0.88
+eta_regen = 0.8
+regen_power_kW = 7000
+aux_kW = 300
+train_length_m = 201
+motor_ratio = 0.3
 accel_max = 0
-start_resistance = 5
+start_resistance = 3

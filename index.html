@@ -1,14 +1,14 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="ko">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>철도선형 대안 자동생성</title>
+<title>泥좊룄?좏삎 ????먮룞?앹꽦</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
-/* 레이아웃: 상단 작업 막대 + (왼쪽 탭 목록 | 오른쪽 설정 양식) + 아래 실행·결과 판. 측량 야장 느낌의 차분한 청록 잉크. */
+/* ?덉씠?꾩썐: ?곷떒 ?묒뾽 留됰? + (?쇱そ ??紐⑸줉 | ?ㅻⅨ履??ㅼ젙 ?묒떇) + ?꾨옒 ?ㅽ뻾쨌寃곌낵 ?? 痢〓웾 ?쇱옣 ?먮굦??李⑤텇??泥?줉 ?됲겕. */
 :root {
   --bg: #f3f5f4;
   --panel: #ffffff;
@@ -176,44 +176,44 @@ tr.best td { background: var(--accent-soft); }
 <div class="wrap">
   <header>
     <div>
-      <h1>철도선형 대안 자동생성</h1>
-      <div class="sub">수치지형도 DXF → 평면·종단 대안, 개략공사비, TPS 운행시분</div>
+      <h1>泥좊룄?좏삎 ????먮룞?앹꽦</h1>
+      <div class="sub">?섏튂吏?뺣룄 DXF ???됰㈃쨌醫낅떒 ??? 媛쒕왂怨듭궗鍮? TPS ?댄뻾?쒕텇</div>
     </div>
-    <span id="status" class="status busy">준비 중</span>
+    <span id="status" class="status busy">以鍮?以?/span>
   </header>
 
   <div class="bar">
-    <button id="btnSample" disabled>샘플로 채우기</button>
-    <label class="btn" for="fileToml">설정 불러오기 (.toml)</label>
+    <button id="btnSample" disabled>?섑뵆濡?梨꾩슦湲?/button>
+    <label class="btn" for="fileToml">?ㅼ젙 遺덈윭?ㅺ린 (.toml)</label>
     <input id="fileToml" type="file" accept=".toml" hidden>
-    <button id="btnSave" disabled>설정 저장</button>
-    <button id="btnReset">기본값으로</button>
+    <button id="btnSave" disabled>?ㅼ젙 ???/button>
+    <button id="btnReset">湲곕낯媛믪쑝濡?/button>
     <span class="spacer"></span>
-    <span class="note">설정은 이 브라우저에 자동 보관됩니다.</span>
+    <span class="note">?ㅼ젙? ??釉뚮씪?곗????먮룞 蹂닿??⑸땲??</span>
   </div>
 
   <div class="editor">
-    <nav class="tabs" id="tabs" role="tablist" aria-label="설정 분류"></nav>
+    <nav class="tabs" id="tabs" role="tablist" aria-label="?ㅼ젙 遺꾨쪟"></nav>
     <section class="form" id="form" role="tabpanel"></section>
   </div>
 
   <div class="runpanel">
     <div class="bar">
-      <h2>실행</h2>
+      <h2>?ㅽ뻾</h2>
       <span class="spacer"></span>
-      <button id="btnLayers" disabled>도면 레이어 확인</button>
-      <button id="btnRun" class="primary" disabled>▶ 실행</button>
+      <button id="btnLayers" disabled>?꾨㈃ ?덉씠???뺤씤</button>
+      <button id="btnRun" class="primary" disabled>???ㅽ뻾</button>
     </div>
     <div class="progress" aria-hidden="true"><i id="prog"></i></div>
     <pre class="log" id="log" aria-live="polite"></pre>
-    <p class="privacy">계산은 지금 보고 계신 브라우저 안에서 합니다. 선택한 도면은 어떤 서버로도 보내지 않습니다. PC용보다 2~4배 느릴 수 있습니다.</p>
+    <p class="privacy">怨꾩궛? 吏湲?蹂닿퀬 怨꾩떊 釉뚮씪?곗? ?덉뿉???⑸땲?? ?좏깮???꾨㈃? ?대뼡 ?쒕쾭濡쒕룄 蹂대궡吏 ?딆뒿?덈떎. PC?⑸낫??2~4諛??먮┫ ???덉뒿?덈떎.</p>
   </div>
 
   <div class="results" id="results" hidden>
-    <h2>대안 비교</h2>
+    <h2>???鍮꾧탳</h2>
     <div class="tablewrap"><table id="tbl"></table></div>
     <div id="check"></div>
-    <h2>결과 파일 받기</h2>
+    <h2>寃곌낵 ?뚯씪 諛쏄린</h2>
     <div class="downloads" id="downloads"></div>
     <div class="gallery" id="gallery"></div>
   </div>
@@ -222,17 +222,17 @@ tr.best td { background: var(--accent-soft); }
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const VERSION = "2026-12-02-1426";
+const VERSION = "2026-12-02-1459";
 const worker = new Worker("worker.js?" + VERSION);
-let INFO = null;            // 설정 항목·기본값·프리셋
-let cfg = null;             // 현재 설정 (엔진 형식)
-let files = { terrain_files: [], control_file: [] };   // 브라우저에서 고른 도면 (File 객체)
+let INFO = null;            // ?ㅼ젙 ??ぉ쨌湲곕낯媛뮻룻봽由ъ뀑
+let cfg = null;             // ?꾩옱 ?ㅼ젙 (?붿쭊 ?뺤떇)
+let files = { terrain_files: [], control_file: [] };   // 釉뚮씪?곗??먯꽌 怨좊Ⅸ ?꾨㈃ (File 媛앹껜)
 let activeTab = 0;
 let busy = false;
 const pending = new Map();
 let seq = 0;
 
-// ---------------------------------------------------------------- 작업자(worker) 통신
+// ---------------------------------------------------------------- ?묒뾽??worker) ?듭떊
 function call(cmd, args = {}) {
   return new Promise((resolve, reject) => {
     const id = ++seq;
@@ -245,7 +245,7 @@ worker.onmessage = (ev) => {
   if (m.type === "status") setStatus(m.text, "busy");
   else if (m.type === "log") addLog(m.text, m.err);
   else if (m.type === "ready") onReady(m.info);
-  else if (m.type === "bootfail") { setStatus("불러오기 실패", "bad"); addLog("[오류] " + m.error, true); }
+  else if (m.type === "bootfail") { setStatus("遺덈윭?ㅺ린 ?ㅽ뙣", "bad"); addLog("[?ㅻ쪟] " + m.error, true); }
   else if (m.type === "done" || m.type === "fail") {
     const p = pending.get(m.id); pending.delete(m.id);
     if (!p) return;
@@ -270,7 +270,7 @@ function addLog(text, err) {
   for (const k in STEPS) if (text.startsWith(k)) $("prog").style.width = STEPS[k] + "%";
 }
 
-// ---------------------------------------------------------------- 값 ↔ 글자 (PC용 설정창과 같은 규칙)
+// ---------------------------------------------------------------- 媛???湲??(PC???ㅼ젙李쎄낵 媛숈? 洹쒖튃)
 const fmt = (x) => { const n = Number(x); return Number.isInteger(n) ? String(n) : String(n); };
 function toText(kind, v) {
   if (v === undefined || v === null) return "";
@@ -289,7 +289,7 @@ function toText(kind, v) {
 }
 function num(s) {
   const n = Number(String(s).replace(/,/g, "").trim());
-  if (String(s).trim() === "" || !Number.isFinite(n)) throw new Error("숫자");
+  if (String(s).trim() === "" || !Number.isFinite(n)) throw new Error("?レ옄");
   return n;
 }
 function fromText(kind, t) {
@@ -298,7 +298,7 @@ function fromText(kind, t) {
     case "str": case "file": return String(t).trim();
     case "float": return num(t);
     case "int": return Math.trunc(num(t));
-    case "level": { const s = String(t).trim(); if (["free", "자유"].includes(s.toLowerCase())) return "free"; return ["", "ground", "지반", "지반고"].includes(s.toLowerCase()) ? "ground" : num(s); }
+    case "level": { const s = String(t).trim(); if (["free", "?먯쑀"].includes(s.toLowerCase())) return "free"; return ["", "ground", "吏諛?, "吏諛섍퀬"].includes(s.toLowerCase()) ? "ground" : num(s); }
     case "strlist": return String(t).split(",").map((s) => s.trim()).filter(Boolean);
     case "floatlist": return String(t).replace(/\s/g, "").split(",").filter(Boolean).map(num);
   }
@@ -310,13 +310,11 @@ function fromText(kind, t) {
   return t;
 }
 
-// 웹에서는 쓰지 않는 항목 (PC 경로·DWG 변환기 등)
+// ?뱀뿉?쒕뒗 ?곗? ?딅뒗 ??ぉ (PC 寃쎈줈쨌DWG 蹂?섍린 ??
 const HIDDEN = new Set(["input.oda_converter", "input.use_cache", "output.folder"]);
 const getSec = (c, sec) => sec.split(".").reduce((d, k) => (d[k] ??= {}), c);
 
-// ---------------------------------------------------------------- 화면 그리기
-let texts = {};   // "sec.key" → 화면에 입력된 글자
-function loadCfgToTexts() {
+// ---------------------------------------------------------------- ?붾㈃ 洹몃━湲?let texts = {};   // "sec.key" ???붾㈃???낅젰??湲??function loadCfgToTexts() {
   texts = {};
   for (const s of INFO.sections) {
     const d = getSec(cfg, s.sec);
@@ -343,10 +341,10 @@ function presetBox(sec) {
   box.className = "preset";
   const sel = document.createElement("select");
   sel.id = "preset-" + sec;
-  sel.innerHTML = `<option value="">프리셋 선택…</option>` + list.map((p, i) => `<option value="${i}"></option>`).join("");
+  sel.innerHTML = `<option value="">?꾨━???좏깮??/option>` + list.map((p, i) => `<option value="${i}"></option>`).join("");
   list.forEach((p, i) => { sel.options[i + 1].textContent = p.name; });
   const btn = document.createElement("button");
-  btn.textContent = "적용";
+  btn.textContent = "?곸슜";
   btn.onclick = () => {
     const p = list[Number(sel.value)];
     if (!p) return;
@@ -362,10 +360,10 @@ function presetBox(sec) {
       }
     }
     renderForm(); saveDraft();
-    addLog(`프리셋 적용: ${p.name} (${n}개 항목)`);
+    addLog(`?꾨━???곸슜: ${p.name} (${n}媛???ぉ)`);
   };
   const lab = document.createElement("span");
-  lab.className = "note"; lab.textContent = "프리셋 값은 예시입니다. 실제 기준·제원으로 확인하세요.";
+  lab.className = "note"; lab.textContent = "?꾨━??媛믪? ?덉떆?낅땲?? ?ㅼ젣 湲곗?쨌?쒖썝?쇰줈 ?뺤씤?섏꽭??";
   box.append(sel, btn, lab);
   return box;
 }
@@ -383,13 +381,13 @@ function renderForm(invalid = new Set()) {
     const id = "f-" + key.replace(/\./g, "-");
     const lab = document.createElement("label"); lab.htmlFor = id; lab.textContent = f.label;
     const help = document.createElement("div"); help.className = "help";
-    help.textContent = invalid.has(key) ? "형식이 맞지 않습니다. " + (f.help || "") : f.help;
+    help.textContent = invalid.has(key) ? "?뺤떇??留욎? ?딆뒿?덈떎. " + (f.help || "") : f.help;
     let ctl;
     if (f.kind === "files" || (f.kind === "file" && key === "input.control_file")) {
       ctl = fileControl(f.key === "terrain_files" ? "terrain_files" : "control_file", id, f.kind === "files");
       help.textContent = f.kind === "files"
-        ? "수치지형도 DXF (여러 도엽 가능). 도면 0 레이어에 시점→종점 방향 선 하나만 그으면 시·종점이 잡히고, 선 위 정거장 표시(짧은 선·원·블록·'○○역' 글자)는 알아서 인식합니다. DWG 는 DXF 로 저장해 넣으세요."
-        : "시·종점·정거장을 별도 도면에 그렸을 때만";
+        ? "?섏튂吏?뺣룄 DXF (?щ윭 ?꾩뿽 媛??. ?꾨㈃ 0 ?덉씠?댁뿉 ?쒖젏?믪쥌??諛⑺뼢 ???섎굹留?洹몄쑝硫??쑣룹쥌?먯씠 ?≫엳怨? ?????뺢굅???쒖떆(吏㏃? ?졖룹썝쨌釉붾줉쨌'?뗢뿃?? 湲?????뚯븘???몄떇?⑸땲?? DWG ??DXF 濡???ν빐 ?ｌ쑝?몄슂."
+        : "?쑣룹쥌?먃룹젙嫄곗옣??蹂꾨룄 ?꾨㈃??洹몃졇???뚮쭔";
     } else if (f.kind === "bool") {
       ctl = document.createElement("input"); ctl.type = "checkbox"; ctl.id = id;
       ctl.checked = !!texts[key];
@@ -413,12 +411,12 @@ function fileControl(slot, id, multiple) {
   const ul = document.createElement("ul");
   const draw = () => {
     ul.innerHTML = "";
-    if (!files[slot].length) { const li = document.createElement("li"); li.className = "empty"; li.textContent = "선택한 도면 없음"; ul.appendChild(li); }
+    if (!files[slot].length) { const li = document.createElement("li"); li.className = "empty"; li.textContent = "?좏깮???꾨㈃ ?놁쓬"; ul.appendChild(li); }
     files[slot].forEach((f, i) => {
       const li = document.createElement("li");
       const nm = document.createElement("span"); nm.textContent = f.name; nm.title = f.name;
       const sz = document.createElement("small"); sz.textContent = (f.size / 1048576).toFixed(1) + "MB";
-      const rm = document.createElement("button"); rm.textContent = "빼기"; rm.setAttribute("aria-label", f.name + " 빼기");
+      const rm = document.createElement("button"); rm.textContent = "鍮쇨린"; rm.setAttribute("aria-label", f.name + " 鍮쇨린");
       rm.onclick = () => { files[slot].splice(i, 1); draw(); };
       li.append(nm, sz, rm); ul.appendChild(li);
     });
@@ -426,14 +424,14 @@ function fileControl(slot, id, multiple) {
   const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".dxf"; inp.multiple = multiple; inp.id = id; inp.hidden = true;
   const add = (list) => {
     const dxf = [...list].filter((f) => /\.dxf$/i.test(f.name));
-    if ([...list].some((f) => /\.dwg$/i.test(f.name))) addLog("[안내] DWG 는 직접 읽을 수 없습니다. AutoCAD 에서 DXF 로 저장(SAVEAS → DXF)해 넣으세요.", true);
+    if ([...list].some((f) => /\.dwg$/i.test(f.name))) addLog("[?덈궡] DWG ??吏곸젒 ?쎌쓣 ???놁뒿?덈떎. AutoCAD ?먯꽌 DXF 濡????SAVEAS ??DXF)???ｌ쑝?몄슂.", true);
     if (!dxf.length) return;
     files[slot] = multiple ? files[slot].concat(dxf) : [dxf[0]];
     draw();
   };
   inp.onchange = () => { add(inp.files); inp.value = ""; };
   const drop = document.createElement("label"); drop.className = "drop"; drop.htmlFor = id;
-  drop.textContent = multiple ? "DXF 파일을 여기로 끌어 놓거나 눌러서 고르세요" : "DXF 파일 하나를 끌어 놓거나 눌러서 고르세요";
+  drop.textContent = multiple ? "DXF ?뚯씪???ш린濡??뚯뼱 ?볤굅???뚮윭??怨좊Ⅴ?몄슂" : "DXF ?뚯씪 ?섎굹瑜??뚯뼱 ?볤굅???뚮윭??怨좊Ⅴ?몄슂";
   drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
   drop.ondragleave = () => drop.classList.remove("over");
   drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); add(e.dataTransfer.files); };
@@ -442,7 +440,7 @@ function fileControl(slot, id, multiple) {
   return box;
 }
 
-// ---------------------------------------------------------------- 화면 → 설정
+// ---------------------------------------------------------------- ?붾㈃ ???ㅼ젙
 function collect() {
   const out = JSON.parse(JSON.stringify(cfg));
   const bad = new Set(), badTabs = new Set();
@@ -460,46 +458,46 @@ function collect() {
   return { out, bad, badTabs };
 }
 
-// ---------------------------------------------------------------- 보관 (이 브라우저에만)
-function saveDraft() { try { localStorage.setItem("railopt.texts.v5", JSON.stringify(texts)); } catch {} }
+// ---------------------------------------------------------------- 蹂닿? (??釉뚮씪?곗??먮쭔)
+function saveDraft() { try { localStorage.setItem("railopt.texts.v6", JSON.stringify(texts)); } catch {} }
 function loadDraft() {
-  try { const t = JSON.parse(localStorage.getItem("railopt.texts.v5") || "null"); if (t) Object.assign(texts, t); } catch {}
+  try { const t = JSON.parse(localStorage.getItem("railopt.texts.v6") || "null"); if (t) Object.assign(texts, t); } catch {}
 }
 
-// ---------------------------------------------------------------- 시작
+// ---------------------------------------------------------------- ?쒖옉
 function onReady(info) {
   INFO = info;
   cfg = JSON.parse(JSON.stringify(info.defaults));
   loadCfgToTexts();
   loadDraft();
   renderTabs(); renderForm();
-  setStatus("준비됨", "ok");
+  setStatus("以鍮꾨맖", "ok");
   for (const b of ["btnSample", "btnSave", "btnRun", "btnLayers"]) $(b).disabled = false;
-  addLog("준비됐습니다. [입력 파일] 탭에서 수치지형도 DXF 를 고르거나 '샘플로 채우기'를 누르세요.");
+  addLog("以鍮꾨릱?듬땲?? [?낅젰 ?뚯씪] ??뿉???섏튂吏?뺣룄 DXF 瑜?怨좊Ⅴ嫄곕굹 '?섑뵆濡?梨꾩슦湲?瑜??꾨Ⅴ?몄슂.");
 }
 
 async function applyToml(text, label) {
   const r = await call("toml_load", { text });
-  if (r.error) { addLog("[오류] " + r.error, true); return; }
+  if (r.error) { addLog("[?ㅻ쪟] " + r.error, true); return; }
   cfg = r.cfg;
   loadCfgToTexts(); saveDraft();
-  r.warnings.forEach((w) => addLog("[경고] " + w, true));
+  r.warnings.forEach((w) => addLog("[寃쎄퀬] " + w, true));
   const names = cfg.input.terrain_files || [];
-  if (names.length) addLog(`${label}: 지형도 ${names.join(", ")} 는 [입력 파일] 탭에서 다시 골라 주세요 (브라우저는 PC 경로를 읽을 수 없습니다).`);
+  if (names.length) addLog(`${label}: 吏?뺣룄 ${names.join(", ")} ??[?낅젰 ?뚯씪] ??뿉???ㅼ떆 怨⑤씪 二쇱꽭??(釉뚮씪?곗???PC 寃쎈줈瑜??쎌쓣 ???놁뒿?덈떎).`);
   renderTabs(); renderForm();
 }
 
 $("fileToml").onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = "";
   if (!f) return;
-  await applyToml(await f.text(), "설정 불러옴 " + f.name);
-  addLog("설정 불러옴: " + f.name);
+  await applyToml(await f.text(), "?ㅼ젙 遺덈윭??" + f.name);
+  addLog("?ㅼ젙 遺덈윭?? " + f.name);
 };
 $("btnReset").onclick = () => {
   if (!INFO) return;
   cfg = JSON.parse(JSON.stringify(INFO.defaults));
   loadCfgToTexts(); saveDraft(); renderTabs(); renderForm();
-  addLog("기본값으로 되돌렸습니다.");
+  addLog("湲곕낯媛믪쑝濡??섎룎?몄뒿?덈떎.");
 };
 $("btnSave").onclick = async () => {
   const { out, bad, badTabs } = collect();
@@ -517,15 +515,15 @@ $("btnSample").onclick = async () => {
     const r = await call("toml_load", { text: t });
     cfg = r.cfg; loadCfgToTexts(); saveDraft();
     activeTab = 0; renderTabs(); renderForm();
-    addLog("샘플(가상 지형, 약 14×9km)을 채웠습니다. 0 레이어에 노선 선(꺾이는 점 6개 = IP)과 정거장 가로선·역명만 그린 도면입니다. ▶ 실행을 누르세요.");
-  } catch (e) { addLog("[오류] 샘플을 불러오지 못했습니다: " + e.message, true); }
+    addLog("?섑뵆(媛??吏?? ??14횞9km)??梨꾩썱?듬땲?? 0 ?덉씠?댁뿉 ?몄꽑 ??爰얠씠????6媛?= IP)怨??뺢굅??媛濡쒖꽑쨌??챸留?洹몃┛ ?꾨㈃?낅땲?? ???ㅽ뻾???꾨Ⅴ?몄슂.");
+  } catch (e) { addLog("[?ㅻ쪟] ?섑뵆??遺덈윭?ㅼ? 紐삵뻽?듬땲?? " + e.message, true); }
   $("btnSample").disabled = false;
 };
 
 function showInvalid(bad, badTabs) {
   activeTab = [...badTabs][0];
   renderTabs(badTabs); renderForm(bad);
-  addLog(`[오류] 입력 형식이 맞지 않는 항목이 ${bad.size}개 있습니다. 빨간 칸을 고쳐 주세요.`, true);
+  addLog(`[?ㅻ쪟] ?낅젰 ?뺤떇??留욎? ?딅뒗 ??ぉ??${bad.size}媛??덉뒿?덈떎. 鍮④컙 移몄쓣 怨좎퀜 二쇱꽭??`, true);
   document.querySelector(".row.invalid input, .row.invalid textarea")?.focus();
 }
 
@@ -541,13 +539,13 @@ function setBusy(b) {
 }
 
 $("btnLayers").onclick = async () => {
-  if (!files.terrain_files.length) { addLog("[안내] 먼저 [입력 파일] 탭에서 지형도 DXF 를 고르세요.", true); return; }
-  setBusy(true); setStatus("도면 읽는 중", "busy");
+  if (!files.terrain_files.length) { addLog("[?덈궡] 癒쇱? [?낅젰 ?뚯씪] ??뿉??吏?뺣룄 DXF 瑜?怨좊Ⅴ?몄슂.", true); return; }
+  setBusy(true); setStatus("?꾨㈃ ?쎈뒗 以?, "busy");
   try {
     await sendInputs();
     for (const f of [...files.terrain_files, ...files.control_file]) { addLog("\n== " + f.name); await call("layers", { name: f.name }); }
-    setStatus("준비됨", "ok");
-  } catch (e) { addLog("[오류] " + e.message, true); setStatus("오류", "bad"); }
+    setStatus("以鍮꾨맖", "ok");
+  } catch (e) { addLog("[?ㅻ쪟] " + e.message, true); setStatus("?ㅻ쪟", "bad"); }
   setBusy(false);
 };
 
@@ -557,27 +555,27 @@ $("btnRun").onclick = async () => {
   renderTabs();
   if (!files.terrain_files.length) {
     activeTab = 0; renderTabs(new Set([0])); renderForm();
-    addLog("[오류] 지형도 DXF 를 고르세요. ([입력 파일] 탭)", true);
+    addLog("[?ㅻ쪟] 吏?뺣룄 DXF 瑜?怨좊Ⅴ?몄슂. ([?낅젰 ?뚯씪] ??", true);
     return;
   }
   setBusy(true); $("results").hidden = true; $("log").innerHTML = ""; $("prog").style.width = "3%";
   const t0 = performance.now();
-  setStatus("계산 중", "busy");
+  setStatus("怨꾩궛 以?, "busy");
   try {
     await sendInputs();
     const res = await call("run", { cfg: out });
     $("prog").style.width = "100%";
     showResults(res);
-    setStatus(`완료 (${Math.round((performance.now() - t0) / 1000)}초)`, "ok");
+    setStatus(`?꾨즺 (${Math.round((performance.now() - t0) / 1000)}珥?`, "ok");
   } catch (e) {
-    addLog("\n" + (e.message.startsWith("[오류]") ? "" : "[오류] ") + e.message, true);
-    setStatus("계산 실패", "bad");
+    addLog("\n" + (e.message.startsWith("[?ㅻ쪟]") ? "" : "[?ㅻ쪟] ") + e.message, true);
+    setStatus("怨꾩궛 ?ㅽ뙣", "bad");
     $("prog").style.width = "0";
   }
   setBusy(false);
 };
 
-// ---------------------------------------------------------------- 결과
+// ---------------------------------------------------------------- 寃곌낵
 const urls = [];
 function saveBlob(blob, name) {
   const a = document.createElement("a");
@@ -592,11 +590,11 @@ const nf = (x, d = 0) => Number(x).toLocaleString("ko-KR", { minimumFractionDigi
 function showResults(res) {
   urls.splice(0).forEach(URL.revokeObjectURL);
   const hasTps = res.rows.some((r) => r.tps_min !== undefined);
-  let h = `<thead><tr><th>대안</th><th>연장(km)</th><th>터널(m)</th><th>교량(m)</th><th>최소R(m)</th><th>최급(‰)</th><th>공사비(억원)</th>`
-    + (hasTps ? `<th>영업운전(분)</th><th>표정속도(km/h)</th><th>소비전력(kWh)</th>` : "") + `</tr></thead><tbody>`;
+  let h = `<thead><tr><th>???/th><th>?곗옣(km)</th><th>?곕꼸(m)</th><th>援먮웾(m)</th><th>理쒖냼R(m)</th><th>理쒓툒(??</th><th>怨듭궗鍮??듭썝)</th>`
+    + (hasTps ? `<th>?곸뾽?댁쟾(遺?</th><th>?쒖젙?띾룄(km/h)</th><th>?뚮퉬?꾨젰(kWh)</th>` : "") + `</tr></thead><tbody>`;
   for (const r of res.rows) {
-    h += `<tr class="${r.best ? "best" : ""}"><td>대안${r.no} ${esc(r.name)}${r.best ? '<span class="pill">최저 공사비</span>' : ""}`
-      + (r.notes.length ? `<br><small class="note">※ ${esc(r.notes.join(", "))}</small>` : "") + `</td>`
+    h += `<tr class="${r.best ? "best" : ""}"><td>???{r.no} ${esc(r.name)}${r.best ? '<span class="pill">理쒖? 怨듭궗鍮?/span>' : ""}`
+      + (r.notes.length ? `<br><small class="note">??${esc(r.notes.join(", "))}</small>` : "") + `</td>`
       + `<td>${nf(r.length_km, 3)}</td><td>${nf(r.tunnel_m)}</td><td>${nf(r.bridge_m)}</td><td>${nf(r.rmin)}</td>`
       + `<td>${nf(r.grade, 1)}</td><td>${nf(r.cost_eok)}</td>`
       + (hasTps ? `<td>${r.op_min !== undefined ? nf(r.op_min, 2) : "-"}</td><td>${r.op_speed !== undefined ? nf(r.op_speed, 2) : "-"}</td><td>${r.energy !== undefined ? nf(r.energy, 1) : "-"}</td>` : "")
@@ -606,8 +604,8 @@ function showResults(res) {
 
   const c = res.check;
   const cls = c.err ? "bad" : c.warn ? "warn" : "ok";
-  $("check").innerHTML = `<div class="check ${cls}"><b>자체검증</b> 오류 ${c.err}건, 경고 ${c.warn}건`
-    + (c.err ? " — 엑셀 '자체검증' 시트를 확인하세요" : " — 모든 기준 검사 통과")
+  $("check").innerHTML = `<div class="check ${cls}"><b>?먯껜寃利?/b> ?ㅻ쪟 ${c.err}嫄? 寃쎄퀬 ${c.warn}嫄?
+    + (c.err ? " ???묒? '?먯껜寃利? ?쒗듃瑜??뺤씤?섏꽭?? : " ??紐⑤뱺 湲곗? 寃???듦낵")
     + (c.items.length ? "<ul>" + c.items.map((i) => `<li>[${esc(i[0])}] ${esc(i[1])} ${esc(i[2])}: ${esc(i[3])}</li>`).join("") + "</ul>" : "")
     + "</div>";
 
@@ -622,7 +620,7 @@ function showResults(res) {
     const a = document.createElement("a");
     a.className = "btn" + (ext === "zip" ? " zip" : ""); a.href = url; a.download = name;
     a.innerHTML = `<span></span><small>${(blob.size / 1024 < 1024 ? Math.max(1, Math.round(blob.size / 1024)) + "KB" : (blob.size / 1048576).toFixed(1) + "MB")}</small>`;
-    a.firstChild.textContent = ext === "zip" ? "전체 한 번에 (결과.zip)" : name;
+    a.firstChild.textContent = ext === "zip" ? "?꾩껜 ??踰덉뿉 (寃곌낵.zip)" : name;
     dl.appendChild(a);
     if (ext === "png") {
       const fig = document.createElement("figure");
@@ -630,7 +628,7 @@ function showResults(res) {
       img.onclick = () => window.open(url, "_blank");
       const cap = document.createElement("figcaption"); cap.textContent = name.replace(/\.png$/, "");
       fig.append(img, cap);
-      name.startsWith("미리보기") ? gal.prepend(fig) : gal.appendChild(fig);
+      name.startsWith("誘몃━蹂닿린") ? gal.prepend(fig) : gal.appendChild(fig);
     }
   }
   $("results").hidden = false;
