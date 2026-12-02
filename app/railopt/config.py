@@ -27,6 +27,7 @@ DEFAULTS = {
         "layer_station": "선형_정거장",
         "layer_route": ["선형_노선", "0"],
         "station_auto": True,
+        "route_follow": True,
         "stations": [],
         "stations_as_via": True,
         "via_tolerance": 50.0,

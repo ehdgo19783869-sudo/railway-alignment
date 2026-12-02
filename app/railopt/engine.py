@@ -103,7 +103,7 @@ def _evaluate_al(al, ctx, name, fine):
     zones = station_zones(al, s1, xy1, ctx)
     spirals = [(c.sta_TS, c.sta_SC) for c in al.curves if c.L > 0] + \
               [(c.sta_CS, c.sta_ST) for c in al.curves if c.L > 0]
-    vpad = 0.5 * ctx.crit.rv * 1.5 * ctx.crit.max_grade / 1000.0   # 종곡선 반길이 여유 (구배차 1.5×최급구배 기준)
+    vpad = 0.5 * ctx.crit.rv * 2.0 * ctx.crit.max_grade / 1000.0   # 종곡선 반길이 여유 (구배차 최대 = 2×최급구배)
     knot_avoid = [(a - vpad, b + vpad) for a, b in spirals]
     prof = optimize_profile(s, g, mult, z0, z1, ctx.crit, ctx.cm, ctx.lseg,
                             dz=0.5 if fine else 1.0, ds=ds, zones=zones, zone_grade=ctx.station_grade,
@@ -140,15 +140,37 @@ def _evaluate_al(al, ctx, name, fine):
     return Result(name, al, s, xy, g, z, cls, prof, q, cost, structures, pen, notes)
 
 
+def zone_of(st, al, s1, xy1, half, off):
+    """정거장 하나의 직선 확보 구간 (a, b, 중심측점). 선형에서 off 보다 멀면 None.
+    양 끝을 표시한 정거장(span)은 두 끝 사이 전체, 짧으면 정거장 직선 길이로 넓힘 (시·종점 쪽은 안쪽으로)."""
+    d = np.hypot(*(xy1 - np.asarray(st["xy"], float)).T)
+    i = int(np.argmin(d))
+    if d[i] > off:
+        return None
+    sc = float(s1[i])
+    a, b = sc - half, sc + half
+    if st.get("span"):
+        ss = [float(s1[int(np.argmin(np.hypot(*(xy1 - np.asarray(p, float)).T)))]) for p in st["span"]]
+        a, b = min(ss), max(ss)
+        if b - a < 2 * half:
+            if b >= al.length - 1.0:
+                a = b - 2 * half
+            elif a <= 1.0:
+                b = a + 2 * half
+            else:
+                m = (a + b) / 2
+                a, b = m - half, m + half
+    return max(0.0, a), min(al.length, b), sc
+
+
 def station_zones(al, s1, xy1, ctx):
-    """정거장 중심 ± 정거장 직선 길이/2 구간 (선형상 측점)."""
+    """정거장 직선 확보 구간 목록 [(a, b)] (선형상 측점)."""
     half = max(ctx.station_straight, 1.0) / 2
     out = []
     for st in ctx.ctrl.get("stations", []):
-        d = np.hypot(*(xy1 - np.asarray(st["xy"], float)).T)
-        i = int(np.argmin(d))
-        if d[i] <= ctx.station_offset:
-            out.append((max(0.0, s1[i] - half), min(al.length, s1[i] + half)))
+        z = zone_of(st, al, s1, xy1, half, ctx.station_offset)
+        if z:
+            out.append(z[:2])
     return out
 
 

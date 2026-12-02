@@ -213,8 +213,12 @@ def optimize_profile(s, g, mult, z0, z1, crit, cm, lseg, dz, ds, zones=None, zon
         idx[k] = back[k][idx[k + 1]]
     zk = levels[idx].astype(float)
     zk[0] = z0
-    if feasible and abs(z1 - zk[-2]) / (knots[-1] - knots[-2]) <= Gm:
-        zk[-1] = z1
+    if feasible:
+        g_end = abs(z1 - zk[-2]) / (knots[-1] - knots[-2])
+        # 종점 계획고를 격자값에서 정확한 값으로 맞출 때, 정거장 구간 기울기 기준을 넘게 되면 맞추지 않음 (차이 ≤ dz/2)
+        in_zone = _overlap(knots[-2], knots[-1], zones) > 0
+        if g_end <= Gm and not (in_zone and g_end > zg + 1e-9):
+            zk[-1] = z1
     def low_tunnel(ss, zz, gg):
         """기울기 < tmin 인 터널 길이."""
         tun = zz - np.interp(ss, s, g) <= -cm.tunnel_depth

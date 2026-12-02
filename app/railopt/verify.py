@@ -96,17 +96,17 @@ def verify_results(results, ctrl, crit, cm, cfg):
         xy1 = al.xy_at(s1)
         half = max(float(cc.get("station_straight", 200.0)), 1.0) / 2
         off = float(cfg["tps"].get("station_max_offset", 300.0))
+        from .engine import zone_of
         for st in ctrl.get("stations", []):
-            d = np.hypot(*(xy1 - np.asarray(st["xy"], float)).T)
-            i = int(np.argmin(d))
-            if d[i] > off:
+            z = zone_of(st, al, s1, xy1, half, off)
+            if z is None:
                 continue
-            a0, b0 = max(0.0, s1[i] - half), min(al.length, s1[i] + half)
+            a0, b0, sc = z
             for j, c in enumerate(al.curves, 1):
                 ov = min(b0, c.sta_ST) - max(a0, c.sta_TS)
                 if ov > 0.5:
-                    on_arc = c.sta_SC - 0.5 < s1[i] < c.sta_CS + 0.5
-                    where = "원곡선" if on_arc else ("완화곡선" if c.sta_TS < s1[i] < c.sta_ST else "직선(곡선이 구간에 걸침)")
+                    on_arc = c.sta_SC - 0.5 < sc < c.sta_CS + 0.5
+                    where = "원곡선" if on_arc else ("완화곡선" if c.sta_TS < sc < c.sta_ST else "직선(곡선이 구간에 걸침)")
                     (ck.warn if _noted(r, "정거장 직선구간에 곡선") else ck.err)(
                         a, "H8", f"정거장 '{st['name']}' 중심이 {where} 위, 정거장 직선구간 ±{half:.0f}m 에 "
                                  f"IP.{j}(R={c.R:.0f}) 곡선 {ov:.0f}m 걸침 (승강장은 직선, 제22조)")
@@ -142,11 +142,10 @@ def verify_results(results, ctrl, crit, cm, cfg):
         from .vertical import station_pad
         zp = station_pad(crit, zlim)
         for st in ctrl.get("stations", []):
-            d = np.hypot(*(xy1 - np.asarray(st["xy"], float)).T)
-            i = int(np.argmin(d))
-            if d[i] > off:
+            z = zone_of(st, al, s1, xy1, half, off)
+            if z is None:
                 continue
-            a0, b0 = s1[i] - half, s1[i] + half
+            a0, b0, _ = z
             # 정거장 평탄구간 = 정거장(+종곡선 여유)에 걸친 구배 구간 전체
             for j in range(len(pr.gr)):
                 if pr.ks[j] < b0 + zp and a0 - zp < pr.ks[j + 1]:

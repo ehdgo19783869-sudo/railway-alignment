@@ -16,7 +16,8 @@ from railopt.config import load_config
 from railopt.cost import CostModel
 from railopt.corridor import generate_corridors
 from railopt.criteria import Criteria
-from railopt.engine import Context, evaluate, improve
+from railopt.engine import Context, evaluate, improve, _evaluate_al
+from railopt.fixed import follow_route
 from railopt.horizontal import dp_simplify
 from railopt.output_dxf import write_plan, write_profile
 from railopt.output_excel import write_excel
@@ -44,6 +45,55 @@ def _out(path):
         return path
     except PermissionError:
         return path.with_name(f"{path.stem}_{datetime.now():%H%M%S}{path.suffix}")
+
+
+_PLAN_NOTES = ("정거장 직선구간에 곡선", "완화곡선 길이 부족", "원곡선 길이", "회피구역 통과", "경유점 이격")
+
+
+def _rule_finish(r, ctx, crit, ctrl, name):
+    """자동 탐색 대안 마무리: 평면 규정 위반이 남았으면 같은 IP 에서 곡선반경을 다시 고르고,
+    그래도 안 되면 IP 를 최소로 옮겨 규정을 맞춘다 (위반이 줄어들 때만 바꿈)."""
+    bad = [n for n in r.notes if n.startswith(_PLAN_NOTES)]
+    if not bad:
+        return r
+    fit, _, dev = follow_route(list(r.align.ips), crit, ctrl.get("stations", []), ctx.station_straight,
+                               avoid=None if ctx.avoid_tunnel_ok else ctx.avoid, budget=3000)
+    r2 = _evaluate_al(fit.al, ctx, name, fine=True)
+    bad2 = [n for n in r2.notes if n.startswith(_PLAN_NOTES)]
+    if len(bad2) < len(bad):
+        log(f"    규정 마무리: {', '.join(bad)} → " + ("해소" if not bad2 else ', '.join(bad2))
+            + (f" (IP 최대 {dev:.0f}m 보정)" if dev > 0.5 else " (곡선반경만 조정)"))
+        return r2
+    return r
+
+
+def follow_drawn(dem, ctrl, crit, cm, cfg):
+    """도면에 그린 노선 선을 따르는 선형 (꺾이는 점 = IP). 규정을 못 맞추면 IP 를 최소로 옮김."""
+    log("[2/5] 도면 노선 선 사용 (꺾이는 점 = IP)")
+    P0 = [list(p) for p in ctrl["route"]]
+    P0[0], P0[-1] = list(ctrl["start"]), list(ctrl["end"])
+    log(f"  IP {len(P0) - 2}개, 선 길이 {sum(np.hypot(*(np.subtract(b, a))) for a, b in zip(P0[:-1], P0[1:])) / 1000:.3f}km")
+    ctx = Context(dem, ctrl, crit, cm, cfg, e_max=None)
+    log("[3/5] 곡선반경 선정·종단 최적화")
+    fit, moves, dev = follow_route(P0, crit, ctrl.get("stations", []), ctx.station_straight, log=log,
+                                   avoid=None if ctx.avoid_tunnel_ok else ctx.avoid)
+    if fit.viol > 1e-3:
+        log("    [경고] IP 를 옮겨도 다 맞추지 못한 항목: " + "; ".join(t for _, t in fit.items))
+    if moves:
+        log(f"    보정 결과: 그린 선에서 최대 {dev:.1f}m 벗어남 — " + ", ".join(moves))
+        name = "도면노선(보정)"
+    else:
+        log("    도면 IP 그대로 평면 규정을 모두 만족합니다.")
+        name = "도면노선"
+    log("    곡선반경: " + ", ".join(f"IP.{i} R={R:,.0f}" for i, R in enumerate(fit.R, 1)))
+    r = _evaluate_al(fit.al, ctx, name, fine=True)
+    r.corridor = np.asarray(P0, float)
+    if moves:
+        r.notes.append(f"그린 선에서 최대 {dev:.0f}m 보정")
+    log(f"  ▶ {name}: 연장 {r.q['연장'] / 1000:.3f}km, 곡선 {len(r.align.curves)}개, 터널 {r.q['터널연장']:,.0f}m, "
+        f"교량 {r.q['교량연장']:,.0f}m, 개략공사비 {r.total_cost / 1e8:,.0f}억원"
+        + (f"  ※ {', '.join(r.notes)}" if r.notes else ""))
+    return [r], ctx
 
 
 def main(argv):
@@ -134,48 +184,53 @@ def main(argv):
         f"정거장 {len(ctrl['stations'])}개" + (f" ({', '.join(s['name'] for s in ctrl['stations'])})"
                                             if ctrl["stations"] else ""))
 
-    log("[2/5] 회랑 탐색 (최소비용경로)")
-    corridors, cg = generate_corridors(dem, ctrl, crit, cfg)
-    D = float(np.linalg.norm(np.array(ctrl["end"]) - np.array(ctrl["start"])))
-    tol = float(cfg["search"]["simplify_tol"]) or max(3 * cg.res, D / 60.0)
-    ctx = Context(dem, ctrl, crit, cm, cfg, e_max=tol * 1.5)
-    buf = float(cfg["search"]["diversity_buffer"]) or max(3 * cg.res, 0.06 * D)
+    follow = bool(ctrl.get("route")) and bool(cc.get("route_follow", True))
+    if follow:
+        results, ctx = follow_drawn(dem, ctrl, crit, cm, cfg)
+    else:
+        log("[2/5] 회랑 탐색 (최소비용경로)")
+        corridors, cg = generate_corridors(dem, ctrl, crit, cfg)
+        D = float(np.linalg.norm(np.array(ctrl["end"]) - np.array(ctrl["start"])))
+        tol = float(cfg["search"]["simplify_tol"]) or max(3 * cg.res, D / 60.0)
+        ctx = Context(dem, ctrl, crit, cm, cfg, e_max=tol * 1.5)
+        buf = float(cfg["search"]["diversity_buffer"]) or max(3 * cg.res, 0.06 * D)
 
-    log("[3/5] 평면·종단 선형 구성 및 최적화")
-    results = []
-    for name, path in corridors:
-        log(f"  ▶ {name}")
-        # 초기 IP: 회피구역을 침범하면 허용오차를 줄여 다시 추출
-        best0 = None
-        for f in (1.0, 0.5, 0.25, 0.12):
-            cand = simplify_keep_via(path, ctrl["via"], tol * f)
-            ctx.e_max = tol * f * 1.5
-            r0 = evaluate(cand, ctx)
-            if r0 is not None and (best0 is None or r0.objective < best0[0]):
-                best0 = (r0.objective, cand, ctx.e_max)
-            if r0 is not None and r0.penalty == 0:
-                break
-        if best0 is None:
-            log("    [경고] 평면선형 구성 실패로 제외합니다.")
-            continue
-        _, ips, ctx.e_max = best0
-        if cfg["optimize"]["enabled"]:
-            ips = improve(ips, ctx, step0=2 * cg.res, step_min=cg.res / 2,
-                          max_evals=int(cfg["optimize"]["max_evals"]), log=log,
-                          corridor=path, max_dev=0.5 * buf)
-        r = evaluate(ips, ctx, name, fine=True)
-        if r is None:
-            log("    [경고] 기준을 만족하는 평면선형을 만들지 못해 제외합니다.")
-            continue
-        r.corridor = path
-        from scipy.spatial import cKDTree
-        for n0, prev in enumerate(results, 1):
-            if np.mean(cKDTree(prev.xy).query(r.xy)[0]) < 0.25 * buf:
-                r.notes.append(f"대안{n0}과 유사")
-        results.append(r)
-        log(f"    연장 {r.q['연장'] / 1000:.3f}km, 곡선 {len(r.align.curves)}개, 터널 {r.q['터널연장']:,.0f}m, "
-            f"교량 {r.q['교량연장']:,.0f}m, 개략공사비 {r.total_cost / 1e8:,.0f}억원"
-            + (f"  ※ {', '.join(r.notes)}" if r.notes else ""))
+        log("[3/5] 평면·종단 선형 구성 및 최적화")
+        results = []
+        for name, path in corridors:
+            log(f"  ▶ {name}")
+            # 초기 IP: 회피구역을 침범하면 허용오차를 줄여 다시 추출
+            best0 = None
+            for f in (1.0, 0.5, 0.25, 0.12):
+                cand = simplify_keep_via(path, ctrl["via"], tol * f)
+                ctx.e_max = tol * f * 1.5
+                r0 = evaluate(cand, ctx)
+                if r0 is not None and (best0 is None or r0.objective < best0[0]):
+                    best0 = (r0.objective, cand, ctx.e_max)
+                if r0 is not None and r0.penalty == 0:
+                    break
+            if best0 is None:
+                log("    [경고] 평면선형 구성 실패로 제외합니다.")
+                continue
+            _, ips, ctx.e_max = best0
+            if cfg["optimize"]["enabled"]:
+                ips = improve(ips, ctx, step0=2 * cg.res, step_min=cg.res / 2,
+                              max_evals=int(cfg["optimize"]["max_evals"]), log=log,
+                              corridor=path, max_dev=0.5 * buf)
+            r = evaluate(ips, ctx, name, fine=True)
+            if r is None:
+                log("    [경고] 기준을 만족하는 평면선형을 만들지 못해 제외합니다.")
+                continue
+            r = _rule_finish(r, ctx, crit, ctrl, name)
+            r.corridor = path
+            from scipy.spatial import cKDTree
+            for n0, prev in enumerate(results, 1):
+                if np.mean(cKDTree(prev.xy).query(r.xy)[0]) < 0.25 * buf:
+                    r.notes.append(f"대안{n0}과 유사")
+            results.append(r)
+            log(f"    연장 {r.q['연장'] / 1000:.3f}km, 곡선 {len(r.align.curves)}개, 터널 {r.q['터널연장']:,.0f}m, "
+                f"교량 {r.q['교량연장']:,.0f}m, 개략공사비 {r.total_cost / 1e8:,.0f}억원"
+                + (f"  ※ {', '.join(r.notes)}" if r.notes else ""))
     if not results:
         raise SystemExit("[오류] 생성된 대안이 없습니다.")
 
