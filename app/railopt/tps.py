@@ -287,6 +287,8 @@ def run_tps(r, ctrl, crit, cfg):
     Lavg = tr.train_length_m if tc.get("equivalent_grade", True) else 0.0
     st_r = tr.mass_t * G * tr.start_resistance                            # 출발저항 (N, 정지 시)
     stations, notes = _station_list(r, ctrl, tc, cc)
+    snap = lambda v_: float(s[int(np.argmin(np.abs(s - v_)))])   # 정차 위치 = 계산 격자점 (방향·기계 무관)
+    stations = [(nm, snap(sv)) for nm, sv in stations]
     vto = turnout_speed(tc.get("station_turnout", ""))       # 정거장 분기기 통과속도 (부본선 정차)
     from .config import station_length
     half = station_length({"control": cc, "tps": tc}) / 2 + float(tc.get("turnout_offset", 50.0))
@@ -327,8 +329,8 @@ def run_tps(r, ctrl, crit, cfg):
         segs = []
         for k in range(len(stations) - 1):
             (na, sa), (nb, sb) = stations[k], stations[k + 1]
-            i0 = int(np.searchsorted(s, sa))
-            i1 = int(np.searchsorted(s, sb))
+            i0 = int(np.argmin(np.abs(s - sa)))
+            i1 = int(np.argmin(np.abs(s - sb)))
             i1 = min(max(i1, i0 + 2), len(s) - 1)
             idx = np.arange(i0, i1 + 1)
             vl = vlim[idx] / 3.6
@@ -396,7 +398,7 @@ def run_tps(r, ctrl, crit, cfg):
             + (f" / 저크 ≤{tr.jerk_max:g}m/s³" if tr.jerk_max > 0 else "")
             + (f" / 터널저항은 {tmin:g}m 이상 터널" if tmin > 0 else ""))
     notes_r = []
-    st_r_ = [(nm, float(L - sv)) for nm, sv in reversed(stations)]
+    st_r_ = [(nm, snap(L - sv)) for nm, sv in reversed(stations)]
     segs_r, v_r, vl_r, vt_r = simulate(st_r_, -grade[::-1], invR[::-1], tunnel[::-1], vlim0[::-1], notes_r)
     rev = TPSResult(tr, st_r_, segs_r, s, v_r, vl_r, [n_ for n_ in notes_r if n_ not in notes], float(tc["margin"]),
                     rnd, vt_r, cond, z[::-1].copy(), f"{st_r_[0][0]} → {st_r_[-1][0]}")
