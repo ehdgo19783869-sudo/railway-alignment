@@ -225,9 +225,10 @@ def _station_list(r, ctrl, tc, cc):
             notes.append(f"정거장 '{st['name']}' 이 선형에서 {d[i]:.0f}m 떨어져 제외")
             continue
         sv = float(s5[i])
-        if sv < Lst:                   # 시·종점에 붙은 정거장 = 시·종착역 (그 중심에 정차)
+        Lend = max(Lst, float(tc.get("terminal_merge", 0.0) or 0.0))   # 이 거리 안의 끝 정거장 = 시·종착역
+        if sv < Lend:                  # 시·종점에 붙은 정거장 = 시·종착역 (그 중심에 정차)
             start, s_start = st["name"], sv
-        elif sv > L - Lst:
+        elif sv > L - Lend:
             end, s_end = st["name"], sv
         else:
             mids.append((st["name"], sv))

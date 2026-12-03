@@ -12,6 +12,7 @@
   [5/5] 도면·엑셀·미리보기·구글어스 출력
 """
 import copy
+import math
 import sys
 import time
 import tomllib
@@ -27,6 +28,7 @@ from railopt.design_import import (DESIGN_DEFAULTS, DesignError, read_plan, orie
                                    read_profile, extract_vips)
 from railopt.engine import Context, Result, station_zones, zone_of, review_plan, review_profile
 from railopt.fmt import sta
+from railopt.fmt import sta as fmt_sta
 from railopt.terrain import log, read_controls, build_dem
 from railopt.vertical import Profile
 
@@ -55,6 +57,8 @@ def cost_sections():
         F("v_scale", "세로 축척(도면단위/m)", "float", "0 = 자동 (표고 눈금·계획고 표). 표고 1m 가 도면에서 몇 단위인지 — 예: 10 (H1:1200 V1:120)"),
         F("ref_point", "축척 기준점", "floatlist", "축척을 직접 넣을 때: 도면X, 도면Y, 그 점의 측점(m), 표고(m)"),
         F("stations", "정거장", "stations", "한 줄에 '역명, X, Y' (평면도 좌표). 빈칸 = 평면도의 정거장 표시·역명 글자로 자동 인식"),
+        F("use_drawn_structures", "종단도 구조물 표기 사용", "bool",
+          "켜면 종단도의 'B1 L=600 (현)0k260', 'TT2 L=1166.89' 같은 교량·터널 표기를 그대로 씀 (없으면 지반고로 판정)"),
     ])
     keep = {"input", "criteria", "structure", "section", "cost", "tps", "tps.train", "output"}
     secs = [design] + [s for s in schema.SECTIONS if s[0] in keep]
@@ -101,7 +105,7 @@ def _ground_dem(s_xy, g):
     return build_dem(np.vstack(pts), 10.0)
 
 
-def evaluate_design(al, prof, z_fn, s, xy, g, ctx, name, crossings=()):
+def evaluate_design(al, prof, z_fn, s, xy, g, ctx, name, crossings=(), drawn=None):
     """도면 선형(평면 al, 종단 z) 그대로 공사비·정거장·기준검토. engine._evaluate_al 에서 종단 최적화만 뺀 것."""
     z = z_fn(s)
     mult = np.ones(len(s))
@@ -111,7 +115,9 @@ def evaluate_design(al, prof, z_fn, s, xy, g, ctx, name, crossings=()):
     urban = ctx.urban_mask(s, xy)
     forced = []
     from railopt.crossing import KIND_NAME
-    for c in crossings:
+    if drawn:                                       # 종단도 구조물 표기를 그대로: 나머지는 토공
+        forced = [(float(s[0]), float(s[-1]), 0, "")] + [(d["a"], d["b"], d["kind"], "도면 " + d["name"]) for d in drawn]
+    for c in ([] if drawn else crossings):
         if c["kind"] == "building":
             c["how"] = None
             continue
@@ -129,6 +135,15 @@ def evaluate_design(al, prof, z_fn, s, xy, g, ctx, name, crossings=()):
         else:
             c["how"] = "평면교차(기준 위반)"
     cls, q, cost, structures = ctx.cm.evaluate(s, g, z, mult, forced=forced, urban=urban)
+    if drawn:                                       # 구조물표: 도면 이름·시종점 그대로 (계산 간격 오차 없이)
+        for st in structures:
+            k = 2 if st["type"] == "터널" else 1
+            hit = [d for d in drawn if d["kind"] == k and d["a"] <= st["s1"] + 15 and d["b"] >= st["s0"] - 15]
+            if hit:
+                st["s0"], st["s1"] = min(d["a"] for d in hit), max(d["b"] for d in hit)
+                st["length"] = st["s1"] - st["s0"]
+                st["name"] = "·".join(dict.fromkeys(d["name"] for d in hit))
+                st["reason"] = "종단도 표기"
     s1 = np.arange(0, al.length, 1.0)
     xy1 = al.xy_at(s1)
     zones = station_zones(al, s1, xy1, ctx)
@@ -207,6 +222,58 @@ def station_texts(doc, al, s_start, alt):
     return out
 
 
+# 정거장이 아닌 시설 (환기구·수직구·경사갱·작업구·변전소·신호소·분기점 …)
+NOT_STATION = __import__("re").compile(r"환기|수직구|경사갱|작업구|출입구|변전|급전|구분소|신호소|분기|교량|터널|IC|JC|나들목|"
+                                      r"교차|하천|도로|고속|국도|철도|시점|종점|과업", __import__("re").I)
+
+
+# 설계도면 자체의 기준 충족 여부 검사 코드 (곡선반경·직선·완화곡선·원곡선·정거장 직선, 구배·구배길이·종곡선·정거장·터널 기울기)
+DESIGN_CODES = {"H1", "H2", "H6", "H7", "H8", "V1", "V2", "V4", "V6", "V7", "V8"}
+
+
+def station_pairs(doc, al, s_start):
+    """'역명' 글자 + 바로 옆 'STA. 7km520.00' 글자 쌍(정거장 아이콘 등)을 정거장으로. 측점 값으로 선형 위 위치를 정함.
+    곡선제원·측점·IP 글자 레이어는 제외."""
+    import re
+    from railopt.design_import import _sta_value
+    skip = re.compile(r"곡선|측점|IP|제원|VIP|종단|표", re.I)
+    by = {}
+    for e in doc.modelspace().query("TEXT MTEXT"):
+        lay = e.dxf.layer
+        if skip.search(lay):
+            continue
+        try:
+            txt = (e.dxf.text if e.dxftype() == "TEXT" else e.plain_text()).strip()
+            q = (float(e.dxf.insert.x), float(e.dxf.insert.y))
+        except Exception:
+            continue
+        if txt:
+            by.setdefault(lay, []).append((txt, q))
+    out, seen = [], set()
+    for lay, items in by.items():
+        stas = [(v, q) for txt, q in items for v in [_sta_value(txt)] if v is not None and re.search(r"STA|km|KM|\+", txt)]
+        names = [(txt, q) for txt, q in items if _sta_value(txt) is None and "=" not in txt
+                 and re.search(r"[가-힣A-Za-z]", txt) and len(txt) <= 24]
+        for v, q in stas:
+            if not names:
+                break
+            d = [math.hypot(q[0] - nq[0], q[1] - nq[1]) for _, nq in names]
+            k = int(np.argmin(d))
+            if d[k] > 400:
+                continue
+            nm = re.sub(r"(?<=[가-힣])\s+(?=[가-힣])", "", names[k][0]).strip()
+            if nm in ("시점", "종점", "기점") or nm in seen or NOT_STATION.search(nm):
+                continue
+            sv = v - s_start
+            if not (-50 <= sv <= al.length + 50):
+                continue
+            seen.add(nm)
+            p_ = al.xy_at([min(max(sv, 0.0), al.length)])[0]
+            out.append({"name": nm, "xy": [float(p_[0]), float(p_[1])], "sta": float(v)})
+    out.sort(key=lambda d_: d_["sta"])
+    return out
+
+
 # 수치지형도 레이어 코드 (A0013111, F0017111 …): 원본 평면도 오버레이에서는 빼고 '수치지형도' 폴더로 따로
 TOPO_PATS = ("[A-H]00[0-9][0-9]*", "N[A-H]00*", "*등고*", "*CONTOUR*", "*표고*")
 
@@ -255,8 +322,9 @@ def write_cost_kmz(path, out_plan, plan_f, terrain_dxfs, crs, name):
         inner = "".join(f"<Folder><name>{escape(lay)}</name>{''.join(pm)}</Folder>" for lay, pm in of.items())
         extra += f"<Folder><name>원본 평면도 ({escape(Path(plan_f).name)})</name>{inner}</Folder>"
         n_orig = sum(len(v) for v in of.values())
-    except ValueError:
+    except ValueError as ex:
         n_orig = 0
+        log(f"  [경고] 원본 평면도를 구글어스로 바꾸지 못함: {ex}")
     extra = bx + extra
     folders = {f"산정 노선 — {k[4:] if k.startswith('대안1_') else k}": v for k, v in folders.items()}
     kml = kml_document(name, folders, styles, bbox, extra, hidden=("*회랑*",))
@@ -337,7 +405,9 @@ def main(argv):
     pr = read_profile(prof_f, dc)
     sp, zp = pr["s"], pr["z"]
     s_start = float(dc.get("start_station", -1))
-    if s_start < 0:
+    if s_start < 0 and sta0_plan is not None and getattr(orient_plan, "snapped", False) and abs(sta0_plan - float(sp[0])) < 50:
+        s_start = float(sta0_plan)               # 평면도 측점 글자(시점 'STA. 0km000' 등)가 있으면 그 값
+    elif s_start < 0:
         s_start = float(sp[0])
     p_len = float(sp[-1] - sp[0])
     log(f"  종단 계획선: 측점 {sta(sp[0])} ~ {sta(sp[-1])} (길이 {p_len:,.2f}m), 평면 시점 측점 {sta(s_start)}")
@@ -416,6 +486,10 @@ def main(argv):
     if not dc.get("stations") and sts:
         ctrl["stations"] = sts
         log(f"  정거장: 평면도 정거장 글자 {len(sts)}개 — " + ", ".join(f"{st['name']}" for st in sts))
+    elif not dc.get("stations") and (sts := station_pairs(pdoc, al, s_start)):
+        ctrl["stations"] = sts
+        log(f"  정거장: 평면도의 역명+측점 표시 {len(sts)}개 — "
+            + ", ".join(f"{st['name']}({fmt_sta(st['sta'])})" for st in sts))
     elif not dc.get("stations"):
         cc = dict(cfg["control"])
         cc["layer_route"] = [play]
@@ -432,6 +506,7 @@ def main(argv):
                 log("    " + rc["station_note"].split("\n")[0])
         else:
             log("  정거장: 찾지 못함 (시점·종점만으로 TPS) — [설계도면] 탭에 '역명, X, Y' 로 넣을 수 있습니다")
+    cfg["tps"].setdefault("terminal_merge", 1000.0)   # 노선 끝 1km 안의 정거장(인상선 너머)은 시·종착역
     cfg["control"]["start_level"] = cfg["control"]["end_level"] = "free"   # 계획고는 도면값 (시·종점 지반고 맞춤 검사 안 함)
     resolve_crs_cost(cfg, xy, [plan_f, prof_f] + [Path(str(f)) for f in terrain], [t_[2] for t_ in ptexts])
     if not float(cfg["output"].get("start_station") or 0):
@@ -444,7 +519,16 @@ def main(argv):
     if ctx.feats is not None:
         from railopt.crossing import analyze
         crs = analyze(al, ctx.feats, dem, cm.Bw)
-    r = evaluate_design(al, prof, z_fn, s, xy, g, ctx, "설계노선", crs)
+    drawn = None
+    if dc.get("use_drawn_structures", True) and pr.get("structures"):
+        drawn = [dict(d, a=max(0.0, d["s0"] - s_start), b=min(al.length, d["s1"] - s_start)) for d in pr["structures"]]
+        drawn = [d for d in drawn if d["b"] > d["a"]]
+        if drawn:
+            nb = sum(d["b"] - d["a"] for d in drawn if d["kind"] == 1)
+            nt = sum(d["b"] - d["a"] for d in drawn if d["kind"] == 2)
+            log(f"  구조물: 종단도 표기 {len(drawn)}개를 그대로 사용 (교량 {nb:,.0f}m, 터널 {nt:,.0f}m, 나머지 토공) — "
+                + ", ".join(f"{d['name']} {sta(d['s0'], 0, 0)}~{sta(d['s1'], 0, 0)}" for d in drawn))
+    r = evaluate_design(al, prof, z_fn, s, xy, g, ctx, "설계노선", crs, drawn)
     r.design = {"table": table, "dmax": dmax, "plan": plan_f.name, "profile": prof_f.name, "layer": play,
                 "h_note": pr["h_note"], "v_note": pr["v_note"], "ks": ks, "zs": zs, "s_start": s_start}
     results = [r]
@@ -479,6 +563,10 @@ def main(argv):
     log("[4/5] 설계기준 자체검증")
     from railopt.verify import verify_results
     ck = verify_results(results, ctrl, crit, cm, cfg)
+    # 이 버전은 이미 끝난 설계도면을 그대로 쓰므로, 도면 자체가 설계기준에 못 미치는 항목은 '오류'(프로그램 결함)가
+    # 아니라 '경고'(설계 검토사항)로 표시
+    ck.items = [("경고", a, c, m + " — 설계도면 그대로 (기준 검토사항)") if lv == "오류" and c in DESIGN_CODES
+                else (lv, a, c, m) for lv, a, c, m in ck.items]
 
     # ------------------------------------------------------------------ 5. 출력
     log("[5/5] 도면·엑셀 출력")

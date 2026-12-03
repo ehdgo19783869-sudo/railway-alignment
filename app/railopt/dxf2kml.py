@@ -145,8 +145,24 @@ def convert(dxf_path, crs="EPSG:5186", exclude=(), flat=0.3, always=ALWAYS):
             raise ValueError(f"도면 좌표계를 자동으로 판정하지 못했습니다 ({where}). 좌표계를 지정하세요.")
         crs = code
     lon, lat = tm_to_lonlat(A[:, 0], A[:, 1], crs)
-    if not (32 < lat.min() and lat.max() < 40 and 123 < lon.min() and lon.max() < 133):
+    ok = (32 < lat) & (lat < 40) & (123 < lon) & (lon < 133)
+    if ok.mean() < 0.5:
         raise ValueError(f"좌표가 한반도 범위 밖으로 변환됩니다 (좌표계 {crs}). 도면 좌표계를 확인하세요.")
+    if not ok.all():                                     # 멀리 떨어진 일부 객체(도곽·배치용 사본 등)만 뺌
+        lo_, la_ = lon[ok], lat[ok]
+        box = (np.percentile(lo_, 0.1) - 0.2, np.percentile(lo_, 99.9) + 0.2,
+               np.percentile(la_, 0.1) - 0.2, np.percentile(la_, 99.9) + 0.2)
+
+        def inside(P):
+            a, b = tm_to_lonlat(P[:, 0], P[:, 1], crs)
+            return bool(((box[0] < a) & (a < box[1]) & (box[2] < b) & (b < box[3])).all())
+        for lay in list(lines):
+            lines[lay] = [v for v in lines[lay] if inside(v[0])]
+        for lay in list(texts):
+            texts[lay] = [v for v in texts[lay] if inside(np.array([[v[0], v[1]]]))]
+        allxy = [p for v in lines.values() for p, _, _ in v] + [np.array([[x, y]]) for v in texts.values() for x, y, *_ in v]
+        A = np.vstack(allxy)
+        lon, lat = tm_to_lonlat(A[:, 0], A[:, 1], crs)
 
     styles, folders = {}, {}
 

@@ -73,8 +73,9 @@ def verify_results(results, ctrl, crit, cm, cfg):
                 ck.err(a, "H4", f"선형 좌표 불연속 (1m 간격 오차 {np.abs(step - 1).max():.3f}m)")
             hd = np.unwrap(np.arctan2(*np.diff(xy, axis=0).T[::-1]))
             kmax = np.abs(np.diff(hd)).max() if len(hd) > 1 else 0.0
-            if kmax > 1.0 / crit.r_min * 1.05 + 1e-5:
-                ck.err(a, "H4", f"방위 급변 (최대 곡률 1/{1 / kmax:.0f}m < 1/{crit.r_min:.0f}m)")
+            r_eff = min([crit.r_min] + [c.R for c in al.curves])    # 기준 미달 반경은 H1 에서 따로 보고
+            if kmax > 1.0 / r_eff * 1.05 + 1e-5:
+                ck.err(a, "H4", f"방위 급변 (최대 곡률 1/{1 / kmax:.0f}m < 1/{r_eff:.0f}m)")
         # ---------------- 평면 설계기준 (철도의 건설기준에 관한 규정 제8·9·22조)
         V = crit.V
         if crit.has_transition_rule:
@@ -126,7 +127,8 @@ def verify_results(results, ctrl, crit, cm, cfg):
             if pr.vcl[i] / 2 + pr.vcl[i + 1] / 2 > sp[i] + 1e-6:
                 ck.err(a, "V4", f"종곡선 겹침 VIP.{i}~{i + 1}")
         zz = pr.z_at(np.arange(0, al.length, 1.0))
-        if len(zz) > 2 and np.abs(np.diff(zz)).max() > Gm * 1.0 + 1e-6:
+        g_eff = max(Gm, float(np.abs(pr.gr).max()) if len(pr.gr) else 0.0)  # 기준 초과 구배는 V1 에서 따로 보고
+        if len(zz) > 2 and np.abs(np.diff(zz)).max() > g_eff * 1.0 + 1e-6:
             ck.err(a, "V5", "계획고가 1m 사이 최급구배 이상 변함 (종곡선 오류)")
         _free = lambda v: isinstance(v, str) and v.strip().lower() in ("free", "자유")
         z0e = float(cc["start_level"]) if not isinstance(cc["start_level"], str) else float(r.g[0])

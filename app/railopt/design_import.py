@@ -37,6 +37,7 @@ DESIGN_DEFAULTS = {
     "v_scale": 0.0,
     "ref_point": [],
     "stations": [],
+    "use_drawn_structures": True,
 }
 
 PLAN_KEYS = ["중심선", "CENTER", "C.L", "CL", "노선", "선형", "ALIGN", "본선", "CENTRE"]
@@ -44,7 +45,7 @@ PROF_KEYS = ["계획선", "계획고", "시공기면", "FL", "F.L", "PL", "P.L",
 GROUND_KEYS = ["지반", "GL", "G.L", "현황", "원지반", "지형", "GROUND", "EGL", "현지반"]
 NOT_PLAN = ["IP", "측점", "문자", "TEXT", "치수", "DIM", "격자", "GRID", "틀", "회랑", "터널", "교량", "구조물"]
 
-_STA_RE = re.compile(r"(?<!\d)(\d{1,4})\s*[kK+]\s*(\d{3}(?:\.\d+)?)(?![\d])")
+_STA_RE = re.compile(r"(?<!\d)(\d{1,4})\s*(?:[kK][mM]|[kK]|\+)\s*(\d{3}(?:\.\d+)?)(?![\d])")
 _NUM_RE = re.compile(r"^\s*(?:EL\.?\s*[=:]?\s*)?([+-]?\d+(?:\.\d+)?)\s*(?:m|M)?\s*$")
 _EL_RE = re.compile(r"(?:EL|E\.L|FH|F\.H)\.?\s*[=:]?\s*([+-]?\d+(?:\.\d+)?)", re.I)
 _NICE = [0.001, 0.002, 0.0025, 0.005, 0.01, 0.02, 0.025, 0.05, 0.1, 0.2, 0.25, 0.5, 1.0, 2.0, 2.5, 4.0, 5.0,
@@ -213,27 +214,187 @@ def read_plan(path, dc):
     alt = int(dc.get("alt", 1) or 1)
     cand, how = _pick_layers(layers, dc.get("plan_layer"), PLAN_KEYS, f"대안{alt}_중심선", exclude=NOT_PLAN)
     best = None
+    reduced = {}
     for lay in cand:
         segs = [p for p in (_entity_pts(e) for e in layers[lay]) if p]
         if not segs:
             continue
-        chains = _chain(segs, tol=0.5)
-        ch = max(chains, key=lambda c: _len(c[0]))
-        L = _len(ch[0])
+        chains = [np.asarray(c[0], float) for c in _chain(segs, tol=0.5)]
+        chains, ndup = _drop_parallel(chains)
+        reduced[lay] = (chains, ndup, len(segs))
+        ch = max(chains, key=_len)
+        L = _len(ch)
         if best is None or L > best[1] * 1.0001:
-            best = (lay, L, np.asarray(ch[0], float), len(chains), len(segs))
-        if how in ("지정", "대안 번호"):
-            pass
+            best = (lay, L, ch)
     if best is None:
         lst = ", ".join(sorted(layers)[:40])
         raise DesignError("[오류] 평면도에서 중심선을 찾지 못했습니다. [설계도면] 탭의 '평면 중심선 레이어'에 "
                           f"레이어 이름을 넣으세요.\n  도면 레이어: {lst}")
-    lay, L, P, nch, nseg = best
-    arcs = _arcs(layers[lay])
-    log(f"  평면도 중심선: '{lay}' 레이어 ({how}로 선택), 객체 {nseg}개를 이어 {L / 1000:.3f}km"
-        + (f"  ※ 떨어진 선 {nch - 1}개는 제외" if nch > 1 else ""))
+    lay = best[0]
+    # 같은 종류 레이어(예: 최종(상)-1__선형중심선 + 최종(복)__선형중심선)로 나뉘어 그린 노선은 끝점끼리 이음
+    suf = _layer_suffix(lay)
+    same = [l for l in reduced if how not in ("지정", "대안 번호") and suf and _layer_suffix(l) == suf
+            and not re.match(r"대안\d+_", l)] or [lay]
+    pieces = [(l, c) for l in same for c in reduced[l][0]]
     texts = _texts(doc)
+    stx = [(x, y, v) for x, y, tt, _ in texts for v in [_sta_value(tt)] if v is not None]
+    P, used = _join_pieces(pieces, best[2], stx=stx)
+    L = _len(P)
+    ents = [e for l in {u for u, _ in used} for e in layers[l]]
+    arcs = _arcs(ents)
+    ndup = sum(reduced[l][1] for l in {u for u, _ in used})
+    if len(used) > 1:
+        log(f"  평면도 중심선: {len(used)}개 구간을 끝점끼리 이어 {L / 1000:.3f}km — "
+            + " + ".join(f"'{u}' {lv / 1000:.3f}km" for u, lv in used) + f" ({how}로 선택)")
+    else:
+        log(f"  평면도 중심선: '{lay}' 레이어 ({how}로 선택), {L / 1000:.3f}km")
+    if ndup:
+        log(f"    같은 레이어의 나란한 선 {ndup}개(상·하선 등)는 빼고 가운데 선을 중심선으로 씀")
+    left = [(l, _len(c)) for l, c in pieces if id(c) not in _join_pieces.ids]
+    big = [x for x in left if x[1] > 200]
+    if big:
+        log("    이어지지 않거나 갈래인 선(제외): " + ", ".join(f"'{l}' {lv / 1000:.3f}km" for l, lv in big[:6]))
+    lay = used[0][0] if len(used) == 1 else " + ".join(dict.fromkeys(u for u, _ in used))
     return doc, lay, P, texts, arcs
+
+
+def _layer_suffix(name):
+    """'최종(복)__선형중심선' → '선형중심선' (접두어 뺀 레이어 종류)."""
+    parts = re.split(r"__|_|-", name)
+    return parts[-1].strip() if len(parts) > 1 else ""
+
+
+def _point_at(P, frac):
+    d = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(P, axis=0).T))])
+    v = frac * d[-1]
+    return np.array([np.interp(v, d, P[:, 0]), np.interp(v, d, P[:, 1])])
+
+
+def _drop_parallel(chains, tol=60.0):
+    """나란히 그린 같은 길이의 선(상선·중심선·하선) 묶음에서 가운데 선만 남김. 반환 (선 목록, 뺀 개수)."""
+    order = sorted(range(len(chains)), key=lambda i: -_len(chains[i]))
+    used, out, nd = set(), [], 0
+    for i in order:
+        if i in used:
+            continue
+        a = chains[i]
+        La = _len(a)
+        grp = [i]
+        for j in order:
+            if j == i or j in used:
+                continue
+            b = chains[j]
+            Lb = _len(b)
+            if La < 100 or abs(Lb - La) > 0.03 * La:
+                continue
+            ok = all(min(np.hypot(*(_point_at(a, f) - _point_at(b, f))), np.hypot(*(_point_at(a, f) - _point_at(b, 1 - f))))
+                     < tol for f in (0.0, 0.25, 0.5, 0.75, 1.0))
+            if ok:
+                grp.append(j)
+        used.update(grp)
+        if len(grp) >= 3:
+            mids = {k: _point_at(chains[k], 0.5) for k in grp}
+            k0 = min(grp, key=lambda k: sum(np.hypot(*(mids[k] - mids[q])) for q in grp))
+            out.append(chains[k0])
+            nd += len(grp) - 1
+        else:
+            out.extend(chains[k] for k in grp)
+    return out, nd
+
+
+def _heading(P, end, L=30.0):
+    """끝(end=True)·시작 쪽 진행 방향 (단위벡터, 바깥쪽이 아닌 선 진행 방향)."""
+    d = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(P, axis=0).T))])
+    if end:
+        q = _point_at(P, max(0.0, 1 - L / max(d[-1], 1e-9)))
+        v = P[-1] - q
+    else:
+        q = _point_at(P, min(1.0, L / max(d[-1], 1e-9)))
+        v = q - P[0]
+    n = np.hypot(*v)
+    return v / n if n > 0 else v
+
+
+def _chainage_ref(P, stx, dmax=80.0):
+    """선 옆 측점 글자로 (P[0] 의 측점, 방향 ±1). 글자 부족하면 None."""
+    if len(stx) < 3:
+        return None
+    from scipy.spatial import cKDTree
+    s, Q = _resample(P, 1.0)
+    tr = cKDTree(Q)
+    pr = []
+    for x, y, v in stx:
+        d, i = tr.query([x, y])
+        if d <= dmax:
+            pr.append((s[i], v))
+    if len(pr) < 3:
+        return None
+    a = np.array(pr)
+    best = None
+    for sg in (1.0, -1.0):
+        c = a[:, 1] - sg * a[:, 0]
+        m = np.median(c)
+        n = int((np.abs(c - m) < 30).sum())
+        if best is None or n > best[2]:
+            best = (float(np.median(c[np.abs(c - m) < 30])), sg, n)
+    return (best[0], best[1]) if best[2] >= 3 else None
+
+
+def _join_pieces(pieces, start, tol=5.0, max_turn=15.0, stx=()):
+    """start 선 양 끝에 끝점이 tol 이내이고 방향이 이어지는 선을 붙여 나감. 갈래가 여럿이면 측점 글자와 맞는 쪽
+    (붙였을 때 그 선 끝의 측점이 근처 측점 글자 값과 가장 가까운 쪽), 글자가 없으면 긴 쪽. 반환 (점열, [(레이어, 길이)])."""
+    lay0 = next(l for l, c in pieces if c is start)
+    P = start.copy()
+    used = [(lay0, _len(start))]
+    ids = {id(start)}
+    cosmax = math.cos(math.radians(max_turn))
+    ref = _chainage_ref(P, stx) if len(stx) else None
+    sx = np.array([(x, y) for x, y, _ in stx]) if len(stx) else np.zeros((0, 2))
+    sv = np.array([v for _, _, v in stx]) if len(stx) else np.zeros(0)
+
+    def score(side, cc):
+        if ref is None or not len(sv):
+            return -_len(cc)
+        c0, sg = ref
+        far = cc[0] if side == "start" else cc[-1]
+        cv = c0 - sg * _len(cc) if side == "start" else c0 + sg * (_len(P) + _len(cc))
+        near = np.hypot(*(sx - far).T) < 500
+        if not near.any():
+            return 1e6 - _len(cc)
+        return float(np.min(np.abs(sv[near] - cv)))
+
+    while True:
+        best = None
+        for l, c in pieces:
+            if id(c) in ids:
+                continue
+            for cc in (c, c[::-1]):
+                if np.hypot(*(cc[0] - P[-1])) < tol and _heading(P, True) @ _heading(cc, False) > cosmax:
+                    sc = score("end", cc)
+                    if best is None or sc < best[0]:
+                        best = (sc, "end", cc, l, c)
+                if np.hypot(*(cc[-1] - P[0])) < tol and _heading(cc, True) @ _heading(P, False) > cosmax:
+                    sc = score("start", cc)
+                    if best is None or sc < best[0]:
+                        best = (sc, "start", cc, l, c)
+        if best is None:
+            break
+        _, side, cc, l, c = best
+        ids.add(id(c))
+        # 끝점이 조금 떨어져 있으면(단선 중심선이 복선 중심선 옆에 붙는 경우 등) 붙일 선을 평행이동해 맞춤
+        if side == "end":
+            cc = cc + (P[-1] - cc[0])
+            P = np.vstack([P, cc[1:]])
+            used.append((l, _len(cc)))
+        else:
+            n0 = _len(P)
+            cc = cc + (P[0] - cc[-1])
+            P = np.vstack([cc[:-1], P])
+            used.insert(0, (l, _len(cc)))
+            if ref is not None:
+                ref = (ref[0] - ref[1] * (_len(P) - n0), ref[1])
+    _join_pieces.ids = ids
+    return P, used
 
 
 def _arcs(ents):
@@ -290,6 +451,12 @@ def _resample(P, step):
     return s, np.column_stack([np.interp(s, d, P[:, 0]), np.interp(s, d, P[:, 1])])
 
 
+def near_ok(texts, P, v0):
+    """시점 근처에 그 측점 값 글자가 정확히 있음 (시점 'STA. 0km000.00' 같은 표시)."""
+    return any(v is not None and abs(v - v0) < 1e-6 and math.hypot(x - P[0][0], y - P[0][1]) < 600
+               for x, y, t, _ in texts for v in [_sta_value(t)])
+
+
 def orient_plan(P, texts, reverse):
     """측점 글자가 선을 따라 커지는 방향을 시점→종점으로. 반환 (P, 시점 측점 또는 None, 문구)."""
     s, Q = _resample(P, 1.0)
@@ -315,6 +482,12 @@ def orient_plan(P, texts, reverse):
                 sta0 = fit[0] * s[-1] + fit[1]
             else:
                 sta0 = fit[1]
+    if sta0 is not None:                    # 시점 옆 'STA. 0km000.00' 같은 글자가 있으면 그 값으로 맞춤
+        near = [v for x, y, t, _ in texts for v in [_sta_value(t)]
+                if v is not None and math.hypot(x - P[0][0], y - P[0][1]) < 600 and abs(v - sta0) < 60]
+        if near:
+            sta0 = min(near, key=lambda v: abs(v - sta0))
+    orient_plan.snapped = bool(sta0 is not None and near_ok(texts, P, sta0))
     if reverse:
         P = P[::-1]
         note = "설정에 따라 선 방향을 뒤집음"
@@ -515,22 +688,52 @@ def read_profile(path, dc):
         segs = [p for p in (_entity_pts(e) for e in layers[lay]) if p]
         if not segs:
             continue
+        alls = []
         for ch, mem in _chain(segs, tol=0.05):
             a = np.asarray(ch, float)
             if np.ptp(a[:, 1]) < 1e-3:              # 수평선(표·격자)은 제외
                 continue
+            if a[-1, 0] < a[0, 0]:
+                a = a[::-1]
+            alls.append((a, len(mem)))
+        for a, nm in alls:
             sc = np.ptp(a[:, 0])
             if best is None or sc > best[1] * 1.0001:
-                best = (lay, sc, a, len(mem))
+                best = (lay, sc, a, nm, alls)
         if best and how in ("지정", "대안 번호"):
             break
     if best is None:
         lst = ", ".join(sorted(layers)[:40])
         raise DesignError("[오류] 종단도에서 계획선을 찾지 못했습니다. [설계도면] 탭의 '종단 계획선 레이어'에 "
                           f"레이어 이름을 넣으세요.\n  도면 레이어: {lst}")
-    lay, _, PL, nmem = best
+    lay, _, PL, nmem, alls = best
     if PL[-1, 0] < PL[0, 0]:
         PL = PL[::-1]
+    # 같은 레이어에 가로로 바로 이어지는 조각(단선 구간 등)은 붙임 — 높이 차이가 작으면 그 조각을 위아래로 맞춤
+    yr = max(np.ptp(PL[:, 1]), 1e-6)
+    joined = []
+    while True:
+        add = None
+        for a, nm in alls:
+            if any(a is j for j in joined) or a is best[2] or np.ptp(a[:, 0]) < 0.002 * np.ptp(PL[:, 0]):
+                continue
+            if abs(a[-1, 0] - PL[0, 0]) <= 0.002 * np.ptp(PL[:, 0]) and abs(a[-1, 1] - PL[0, 1]) <= 0.02 * yr:
+                add = ("s", a, nm)
+            elif abs(a[0, 0] - PL[-1, 0]) <= 0.002 * np.ptp(PL[:, 0]) and abs(a[0, 1] - PL[-1, 1]) <= 0.02 * yr:
+                add = ("e", a, nm)
+            if add:
+                break
+        if not add:
+            break
+        side, a, nm = add
+        joined.append(a)
+        nmem += nm
+        if side == "s":
+            PL = np.vstack([a[:-1] + [0.0, PL[0, 1] - a[-1, 1]], PL])
+        else:
+            PL = np.vstack([PL, a[1:] + [0.0, PL[-1, 1] - a[0, 1]]])
+    if joined:
+        log(f"  종단도 계획선: 가로로 이어진 조각 {len(joined)}개를 붙임 (단선·복선 구간 등)")
     keep = np.concatenate([[True], np.diff(np.maximum.accumulate(PL[:, 0])) > 1e-9])
     PL = PL[keep]
     log(f"  종단도 계획선: '{lay}' 레이어 ({how}로 선택), 객체 {nmem}개")
@@ -566,7 +769,7 @@ def read_profile(path, dc):
     span = x1 - x0
     ylo = min(PL[:, 1].min(), GL[:, 1].min() if GL is not None else np.inf)
     yhi = max(PL[:, 1].max(), GL[:, 1].max() if GL is not None else -np.inf)
-    hx = _calib_x(texts, x0, x1, dc)
+    hx = _calib_x(texts, x0, x1, dc, _vlines(layers, ylo, yhi))
     vy = _calib_y(texts, PL, x0, x1, ylo, yhi, dc)
     ax, bx, hnote = hx
     ay, by, vnote = vy
@@ -577,10 +780,45 @@ def read_profile(path, dc):
         out["s_gl"], out["z_gl"] = ax * GL[:, 0] + bx, ay * GL[:, 1] + by
     log(f"  가로 축척: {hnote}")
     log(f"  세로 축척: {vnote}")
+    out["structures"] = drawn_structures(doc)
     return out
 
 
-def _calib_x(texts, x0, x1, dc):
+_STRUCT_RE = re.compile(r"(?<![A-Za-z가-힣])((?:TT|T|BR|B|BOX|터널|교량|박스)[^=]{0,20}?)\s*L\s*=\s*([\d,]+(?:\.\d+)?)", re.I)
+
+
+def drawn_structures(doc):
+    """종단도의 구조물 표기 'TT2 L = 1166.89' + 바로 옆 측점 '(현)1km260.00' → [{name, kind(1 교량·2 터널), s0, s1}]."""
+    by = {}
+    for e in doc.modelspace().query("TEXT MTEXT"):
+        try:
+            txt = (e.dxf.text if e.dxftype() == "TEXT" else e.plain_text()).strip()
+            q = (float(e.dxf.insert.x), float(e.dxf.insert.y))
+            h = float(e.dxf.get("height", 0) or e.dxf.get("char_height", 0) or 1.0)
+        except Exception:
+            continue
+        if txt:
+            by.setdefault(e.dxf.layer, []).append((txt, q, h))
+    out = []
+    for lay, items in by.items():
+        stas = [(v, q) for txt, q, _ in items for v in [_sta_value(txt)] if v is not None and not _STRUCT_RE.search(txt)]
+        for txt, q, h in items:
+            m = _STRUCT_RE.search(txt)
+            if not m or not stas:
+                continue
+            L = float(m.group(2).replace(",", ""))
+            d = [math.hypot(q[0] - sq[0], q[1] - sq[1]) for _, sq in stas]
+            k = int(np.argmin(d))
+            if L <= 0 or d[k] > 6 * max(h, 1.0):
+                continue
+            nm = m.group(1).strip()
+            kind = 2 if re.match(r"(T|터널|BOX|박스)", nm, re.I) else 1
+            out.append({"name": nm, "kind": kind, "s0": stas[k][0], "s1": stas[k][0] + L, "layer": lay})
+    out.sort(key=lambda d_: d_["s0"])
+    return out
+
+
+def _calib_x(texts, x0, x1, dc, vlines=()):
     span = x1 - x0
     hs = float(dc.get("h_scale") or 0)
     ref = dc.get("ref_point") or []
@@ -591,17 +829,103 @@ def _calib_x(texts, x0, x1, dc):
     pts = [(x, v) for x, v in pts if v is not None]
     if len(pts) >= 2:
         A = np.array(pts)
-        fit = _robust_line(A[:, 0], A[:, 1], max(2.0, 0.002 * span))
+        tol = max(2.0, 0.0015 * span)
+        fit = _ransac_line(A[:, 0], A[:, 1], tol)
         if fit and fit[2] >= 2 and fit[0] > 0:
             a = _snap(fit[0]) if hs <= 0 else hs
-            inl = np.abs(A[:, 1] - (fit[0] * A[:, 0] + fit[1])) <= max(2.0, 0.002 * span)
+            inl = np.abs(A[:, 1] - (fit[0] * A[:, 0] + fit[1])) <= tol
             b = float(np.median(A[inl, 1] - a * A[inl, 0]))
-            return a, b, f"측점 글자 {int(inl.sum())}개로 맞춤 (도면 1 = {a:g}m, 도면 X {x0:,.1f} = 측점 {a * x0 + b:,.2f}m)"
+            c, nc = _grid_anchor(texts, vlines, a, b, 3 * tol)
+            extra = ""
+            if nc:
+                b += c
+                extra = f", 측점 눈금선 {nc}개로 위치 {c:+.1f}m 보정"
+            return a, b, (f"측점 글자 {int(inl.sum())}개로 맞춤{extra} (도면 1 = {a:g}m, "
+                          f"도면 X {x0:,.1f} = 측점 {a * x0 + b:,.2f}m)")
     a = hs if hs > 0 else 1.0
     s0 = float(dc.get("start_station", -1) or 0)
     s0 = max(s0, 0.0)
     return a, s0 - a * x0, (f"측점 글자를 찾지 못해 도면 1 = {a:g}m, 계획선 왼쪽 끝 = 측점 {s0:g}m 로 둠"
                             " — 다르면 [설계도면] 탭의 가로 축척·기준점을 넣으세요")
+
+
+_KM_RE = re.compile(r"^\s*(?:STA\.?\s*)?(\d{1,3})\s*(?:km|KM|Km|k|K)\s*$")
+
+
+def _vlines(layers, ylo, yhi):
+    """종단도의 세로선 x (측점 눈금선 후보)."""
+    xs = []
+    for ents in layers.values():
+        for e in ents:
+            if e.dxftype() != "LINE":
+                continue
+            a, b = e.dxf.start, e.dxf.end
+            if abs(a.x - b.x) < 1e-3 and abs(a.y - b.y) > 1.0:
+                xs.append(float(a.x))
+    return np.unique(np.round(xs, 3))
+
+
+def _grid_anchor(texts, vlines, a, b, lim):
+    """'1km'·'12k000' 같은 측점 글자 바로 옆 세로 눈금선 = 그 측점 → 가로 위치 보정량. 반환 (보정 m, 맞은 개수)."""
+    vl = np.asarray(vlines, float)
+    if len(vl) < 3:
+        return 0.0, 0
+    cs = []
+    for x, y, txt, h in texts:
+        m = _KM_RE.match(txt)
+        v = float(m.group(1)) * 1000.0 if m else _sta_value(txt)
+        if v is None:
+            continue
+        i = int(np.argmin(np.abs(vl - x)))
+        if abs(vl[i] - x) > max(4.0 * (h or 1.0), 1e-6) * 2:
+            continue
+        cs.append(v - (a * vl[i] + b))
+    if len(cs) < 3:
+        return 0.0, 0
+    cs = np.array(cs)
+    cs = cs[np.abs(cs) <= lim]
+    if len(cs) < 3:
+        return 0.0, 0
+    best = max(cs, key=lambda c: (np.abs(cs - c) <= 1.0).sum())
+    m = np.abs(cs - best) <= 1.0
+    if m.sum() < 3:
+        return 0.0, 0
+    return float(np.median(cs[m])), int(m.sum())
+
+
+def _ransac_line(x, y, tol, max_pairs=40000):
+    """측점 글자 (x, 측점) 중 한 직선에 가장 많이 놓이는 것들 (구간 길이 글자 같은 잡음 제외). 반환 (a, b, 개수) 또는 None."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    n = len(x)
+    if n < 2:
+        return None
+    if n * (n - 1) // 2 <= max_pairs:
+        I, J = np.triu_indices(n, 1)
+    else:
+        rng = np.random.default_rng(0)
+        I, J = rng.integers(0, n, max_pairs), rng.integers(0, n, max_pairs)
+    dx = x[J] - x[I]
+    ok = np.abs(dx) > 1e-9
+    I, J, dx = I[ok], J[ok], dx[ok]
+    a = (y[J] - y[I]) / dx
+    ok = (a > 1e-3) & (a < 1e3)
+    I, J, a = I[ok], J[ok], a[ok]
+    if not len(a):
+        return None
+    b = y[I] - a * x[I]
+    best = None
+    for k in range(0, len(a), 2000):
+        R = np.abs(y[None, :] - (a[k:k + 2000, None] * x[None, :] + b[k:k + 2000, None]))
+        cnt = (R <= tol).sum(1)
+        err = np.where(R <= tol, R, 0).sum(1)
+        q = int(np.lexsort((err, -cnt))[0])
+        if best is None or (cnt[q], -err[q]) > (best[0], -best[1]):
+            best = (int(cnt[q]), float(err[q]), float(a[k + q]), float(b[k + q]))
+    cnt, _, a0, b0 = best
+    m = np.abs(y - (a0 * x + b0)) <= tol
+    if m.sum() >= 2 and np.ptp(x[m]) > 0:
+        a0, b0 = np.polyfit(x[m], y[m], 1)
+    return float(a0), float(b0), int(m.sum())
 
 
 def _calib_y(texts, PL, x0, x1, ylo, yhi, dc):

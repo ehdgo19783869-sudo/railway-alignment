@@ -4,6 +4,8 @@ import math
 
 def sta(s, base=0.0, dec=2):
     v = s + base
+    if -1.0 < v < 0:                      # -0.3m 처럼 0 바로 앞은 '-1k999.70' 이 아니라 0k000.00
+        v = 0.0
     km = int(v // 1000)
     m = v - km * 1000
     if dec == 0:

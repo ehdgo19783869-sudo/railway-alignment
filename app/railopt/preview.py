@@ -19,37 +19,61 @@ COLS = ["#d62728", "#2ca02c", "#1f77b4", "#9467bd", "#17becf", "#ff7f0e"]
 SAT_ATTR = "위성사진: Esri, Maxar, Earthstar Geographics"
 
 
+def tps_time_axis(tp):
+    """운전곡선을 시간축으로: 측점별 경과시간(초, 정차시분 포함). 반환 (t, v, vlim, z, [(역명, 도착 t)])."""
+    s, v = np.asarray(tp.s, float), np.asarray(tp.v, float)
+    vm = (v[1:] + v[:-1]) / 2 / 3.6
+    dt = np.where(vm > 1e-6, np.diff(s) / np.maximum(vm, 1e-6), 0.0)
+    t = np.concatenate([[0.0], np.cumsum(dt)])
+    z = np.asarray(tp.z, float) if tp.z is not None else None
+    dwell = {round(sg.s1, 3): sg.dwell_min * 60.0 for sg in tp.segments if sg.dwell_min}
+    T, V, VL, Z, marks = [], [], [], [], []
+    add = 0.0
+    st_s = [sv for _, sv in tp.stations]
+    for i in range(len(s)):
+        T.append(t[i] + add); V.append(v[i]); VL.append(tp.vlim[i]); Z.append(z[i] if z is not None else 0.0)
+        w = dwell.get(round(s[i], 3))
+        if w:                                   # 정차: 같은 위치에서 시간만 흐름
+            add += w
+            T.append(t[i] + add); V.append(0.0); VL.append(tp.vlim[i]); Z.append(z[i] if z is not None else 0.0)
+    T = np.array(T)
+    for nm, sv in tp.stations:
+        i = int(np.argmin(np.abs(s - sv)))
+        k = int(np.searchsorted(T, t[i] + sum(w for k_, w in dwell.items() if k_ < s[i] - 1e-6) - 1e-9))
+        marks.append((nm, float(T[min(k, len(T) - 1)])))
+    return T, np.array(V), np.array(VL), (np.array(Z) if z is not None else None), marks
+
+
 def _tps_axes(ax, tp, head=""):
-    """보고서 양식 운전곡선: 적색 제한속도, 청색 운행속도, 녹갈색 계획고(오른쪽 축), 위쪽에 역명."""
-    x = tp.s
-    ax.step(x, tp.vlim, where="mid", color="#ff2020", lw=1.3, label="제한속도")
-    ax.plot(x, tp.v, "-", color="#3a3ae0", lw=1.6, label="운행속도")
-    top = max(200.0, math.ceil((tp.vlim.max() + 20) / 20) * 20)
+    """보고서 양식 운전곡선 (가로축 시간[초], 정차시분 포함): 적색 제한속도, 청색 운행속도, 녹갈색 계획고(오른쪽 축), 위쪽 역명."""
+    T, V, VL, Z, marks = tps_time_axis(tp)
+    ax.plot(T, VL, color="#ff2020", lw=1.3, label="제한속도", drawstyle="steps-mid")
+    ax.plot(T, V, "-", color="#3a3ae0", lw=1.6, label="운행속도")
+    top = max(200.0, math.ceil((np.max(VL) + 20) / 20) * 20)
     ax.set_ylim(0, top)
-    ax.set_xlim(x[0], x[-1])
+    ax.set_xlim(0, T[-1])
     ax.set_yticks(np.arange(0, top + 1, 20))
+    ax.set_xticks(np.arange(0, T[-1] + 1, 200 if T[-1] > 1200 else 100))
     ax.tick_params(labelsize=7)
     ax.set_ylabel("속도 (km/h)", fontsize=8)
-    ax.set_xlabel("거리 (m)", fontsize=8)
+    ax.set_xlabel("시간 (초, 정차시분 포함)", fontsize=8)
     ax.grid(alpha=0.25)
-    for _, sv in tp.stations:
-        ax.axvline(sv, color="#888", lw=0.6)
+    for _, tv in marks:
+        ax.axvline(tv, color="#888", lw=0.6)
     sec = ax.secondary_xaxis("top")
-    sec.set_xticks([sv for _, sv in tp.stations])
-    sec.set_xticklabels([nm for nm, _ in tp.stations], fontsize=8)
-    lines = ax.get_lines()
-    if tp.z is not None:
+    sec.set_xticks([tv for _, tv in marks])
+    sec.set_xticklabels([nm for nm, _ in marks], fontsize=8)
+    lines = ax.get_lines()[:2]
+    if Z is not None:
         az = ax.twinx()
-        az.plot(x, tp.z, "-", color="#9a9a3c", lw=1.2, label="계획고")
-        lo, hi = float(np.min(tp.z)), float(np.max(tp.z))
+        az.plot(T, Z, "-", color="#9a9a3c", lw=1.2, label="계획고")
+        lo, hi = float(np.min(Z)), float(np.max(Z))
         pad = max(5.0, (hi - lo) * 0.15)
         az.set_ylim(lo - pad, hi + pad * 2.5)
         az.set_ylabel("계획고 (EL.m)", fontsize=8)
         az.tick_params(labelsize=7)
-        lines = lines + az.get_lines()
-    ax.legend(lines[:2] + lines[-1:] if tp.z is not None else lines[:2],
-              [l_.get_label() for l_ in (lines[:2] + lines[-1:] if tp.z is not None else lines[:2])],
-              loc="lower center", fontsize=7, ncol=3, framealpha=0.8)
+        lines = lines + az.get_lines()[:1]
+    ax.legend(lines, [l_.get_label() for l_ in lines], loc="lower center", fontsize=7, ncol=3, framealpha=0.8)
     if head:
         ax.set_title(head, fontsize=9, loc="left", pad=16)
 
