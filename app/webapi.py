@@ -137,3 +137,83 @@ def run(cfg_json):
         "files": [str(f) for f in files] + [str(zp)],
         "out_dir": str(out_dir),
     }, ensure_ascii=False)
+
+
+# ====================================================================== 설계선형 공사비·TPS 산정 (cost.html)
+def _cost():
+    import run_cost
+    return run_cost
+
+
+def info_cost():
+    rc = _cost()
+    secs = []
+    for sec, title, fields in rc.cost_sections():
+        secs.append({"sec": sec, "title": title,
+                     "fields": [{"key": f.key, "label": f.label, "kind": f.kind, "help": f.help} for f in fields]})
+    return json.dumps({"sections": secs, "defaults": rc.cost_defaults(),
+                       "presets": {"criteria": _presets("설계기준.toml"), "tps.train": _presets("차량.toml")}},
+                      ensure_ascii=False)
+
+
+def parse_toml_cost(text):
+    rc = _cost()
+    try:
+        user = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        return json.dumps({"error": f"설정 파일 형식이 잘못되었습니다: {e}"}, ensure_ascii=False)
+    cfg = _merge(rc.cost_defaults(), user)
+    warn = [f"알 수 없는 설정 항목(오타?): {k}" for k in schema.unknown_keys(user, rc.cost_defaults())]
+    return json.dumps({"cfg": cfg, "warnings": warn}, ensure_ascii=False)
+
+
+def dump_toml_cost(cfg_json):
+    p = WORK / "_dump_cost.toml"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    _cost().dump_cost_config(json.loads(cfg_json), p)
+    return p.read_text(encoding="utf-8")
+
+
+def run_cost(cfg_json):
+    rc = _cost()
+    cfg = json.loads(cfg_json)
+    dc, ic = cfg["design"], cfg["input"]
+    for k in ("plan_file", "profile_file"):
+        dc[k] = str(INPUT / Path(dc[k]).name) if dc.get(k) else ""
+    ic["terrain_files"] = [str(INPUT / Path(f).name) for f in ic.get("terrain_files", [])]
+    ic["oda_converter"] = ""
+    cfg.setdefault("output", {})["folder"] = "결과"
+    shutil.rmtree(PROJ, ignore_errors=True)
+    PROJ.mkdir(parents=True)
+    rc.dump_cost_config(cfg, PROJ / "config.toml")
+    _fix_font()
+    res = rc.main([str(PROJ / "config.toml")])
+    plt.close("all")
+    files = [f for f in res["outs"] if Path(f).exists()]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in files:
+            z.write(f, Path(f).name)
+        z.write(PROJ / "config.toml", "config.toml")
+    zp = WORK / "결과.zip"
+    zp.write_bytes(buf.getvalue())
+    import numpy as np
+    r = res["results"][0]
+    row = {"no": 1, "name": r.name, "best": False,
+           "length_km": r.q["연장"] / 1000, "earth_m": r.q["토공연장"], "tunnel_m": r.q["터널연장"],
+           "bridge_m": r.q["교량연장"], "rmin": min([c.R for c in r.align.curves], default=0),
+           "grade": float(np.abs(r.prof.gr).max() * 1000), "cost_eok": r.total_cost / 1e8,
+           "parts": {k: v / 1e8 for k, v in r.cost.items() if v}, "notes": list(r.notes),
+           "ips": [[i, R, L, side] for i, x, y, I, R, L, side in r.design["table"]],
+           "n_vip": len(r.design["ks"]) - 2, "h_note": r.design["h_note"], "v_note": r.design["v_note"],
+           "dmax": r.design["dmax"],
+           "stations": [[t[0], t[2], t[5] / 1e8] for t in getattr(r, "station_types", [])]}
+    if getattr(r, "tps", None) is not None:
+        t = r.tps.totals()
+        row.update(tps_min=t["tps_min"], op_min=t["op_min"], op_speed=t["op_speed"], energy=t["e_net"])
+    ck = res["check"]
+    return json.dumps({
+        "rows": [row], "seconds": res["seconds"],
+        "check": {"err": ck.n_err, "warn": ck.n_warn, "items": [list(map(str, i)) for i in ck.items]},
+        "files": [str(f) for f in files] + [str(zp)],
+    }, ensure_ascii=False)

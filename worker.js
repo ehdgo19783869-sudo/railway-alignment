@@ -3,15 +3,17 @@
 importScripts("https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js");
 
 const APP_FILES = [
-  "webapi.py", "run_alignment.py",
+  "webapi.py", "run_alignment.py", "run_cost.py",
   "railopt/__init__.py", "railopt/config.py", "railopt/corridor.py", "railopt/cost.py",
-  "railopt/criteria.py", "railopt/crossing.py", "railopt/dxf2kml.py", "railopt/engine.py", "railopt/fixed.py", "railopt/fmt.py", "railopt/georef.py",
+  "railopt/criteria.py", "railopt/crossing.py", "railopt/design_import.py", "railopt/dxf2kml.py", "railopt/engine.py", "railopt/fixed.py", "railopt/fmt.py", "railopt/georef.py",
   "railopt/horizontal.py", "railopt/output_dxf.py", "railopt/output_excel.py", "railopt/output_kml.py",
   "railopt/presets.py", "railopt/preview.py", "railopt/schema.py", "railopt/terrain.py",
   "railopt/tps.py", "railopt/verify.py", "railopt/vertical.py",
   "presets/설계기준.toml", "presets/차량.toml", "fonts/NanumGothic.ttf",
 ];
-const VER = self.location.search.slice(1) || "dev";
+const QS = new URLSearchParams(self.location.search);
+const VER = QS.get("v") || self.location.search.slice(1).split("&")[0] || "dev";
+const MODE = QS.get("mode") || "align";     // align = 대안 자동생성(index.html), cost = 설계선형 공사비 산정(cost.html)
 let py, api;
 const post = (type, data) => self.postMessage({ type, ...data });
 
@@ -33,7 +35,7 @@ async function boot() {
   }));
   py.runPython("import sys; sys.path.insert(0, '/app'); import os; os.chdir('/app')");
   api = py.pyimport("webapi");
-  post("ready", { info: JSON.parse(api.info()) });
+  post("ready", { info: JSON.parse(MODE === "cost" ? api.info_cost() : api.info()) });
 }
 
 function pyError(e) {
@@ -47,15 +49,16 @@ self.onmessage = async (ev) => {
   const { id, cmd, args } = ev.data;
   try {
     let out;
-    if (cmd === "toml_load") out = JSON.parse(api.parse_toml(args.text));
-    else if (cmd === "toml_dump") out = api.dump_toml(JSON.stringify(args.cfg), args.title || "철도선형 대안 자동생성 설정");
+    if (cmd === "toml_load") out = JSON.parse(MODE === "cost" ? api.parse_toml_cost(args.text) : api.parse_toml(args.text));
+    else if (cmd === "toml_dump") out = MODE === "cost" ? api.dump_toml_cost(JSON.stringify(args.cfg))
+      : api.dump_toml(JSON.stringify(args.cfg), args.title || "철도선형 대안 자동생성 설정");
     else if (cmd === "inputs") {
       api.reset_inputs();
       for (const f of args.files) api.add_input(f.name, f.data);
       out = true;
     } else if (cmd === "layers") { api.layers(args.name); out = true; }
     else if (cmd === "run") {
-      const res = JSON.parse(api.run(JSON.stringify(args.cfg)));
+      const res = JSON.parse(MODE === "cost" ? api.run_cost(JSON.stringify(args.cfg)) : api.run(JSON.stringify(args.cfg)));
       res.blobs = {};
       for (const f of res.files) {
         const name = f.split("/").pop();
