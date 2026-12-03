@@ -207,13 +207,73 @@ def station_texts(doc, al, s_start, alt):
     return out
 
 
+# 수치지형도 레이어 코드 (A0013111, F0017111 …): 원본 평면도 오버레이에서는 빼고 '수치지형도' 폴더로 따로
+TOPO_PATS = ("[A-H]00[0-9][0-9]*", "N[A-H]00*", "*등고*", "*CONTOUR*", "*표고*")
+
+
+def resolve_crs_cost(cfg, xy, files, texts):
+    """도면 좌표계: 파일명 + 평면도 안의 글자(지명·주소)를 힌트로 원점을 판정. 직접 지정했으면 그대로 확인만."""
+    from railopt.georef import detect_crs, nearest_place
+    from railopt.output_kml import tm_to_lonlat
+    hints = [Path(str(f)).stem for f in files] + [Path(str(f)).parent.name for f in files] + list(texts)[:20000]
+    want = str(cfg["output"].get("crs", "auto")).strip()
+    code, name, lo, la, where, others, sure = detect_crs(xy[:: max(1, len(xy) // 400)], hints)
+    if want.lower() in ("", "auto", "자동"):
+        if code is None:
+            log(f"[좌표계] [경고] 자동 판정 실패 — {where}. [출력] 탭에서 도면 좌표계를 지정하세요.")
+            cfg["output"]["crs"] = None
+            return
+        if sure:
+            log(f"[좌표계] 자동 판정 {code}({name}) — 도면 위치 {where}")
+        else:
+            log(f"[좌표계] [확인 필요] 원점만 다르고 좌표 숫자가 같아 두 곳 이상이 가능합니다. 일단 {code}({name}) — {where}")
+            log("  구글어스에서 '수치지형도'·'원본 평면도'가 위성사진과 어긋나면 [출력] 탭의 도면 좌표계를 지정하세요.")
+        if others:
+            log("  다른 후보: " + "; ".join(others))
+        cfg["output"]["crs"] = code
+    else:
+        lon, lat = tm_to_lonlat(xy[:, 0], xy[:, 1], want)
+        pl, d = nearest_place(float(np.median(lon)), float(np.median(lat)))
+        log(f"[좌표계] 지정 {want} — 도면 위치 {float(np.median(lon)):.3f}°E {float(np.median(lat)):.3f}°N, {pl} 부근")
+        if code and code != want.upper() and sure:
+            log(f"  [경고] 자동 판정은 {code}({name}) — {where}")
+
+
+def write_cost_kmz(path, out_plan, plan_f, terrain_dxfs, crs, name):
+    """구글어스: ① 산정 노선(중심선·구조물·정거장) ② 원본 평면도(설계 레이어, 블록 포함) ③ 수치지형도(도로·건물·수계·계곡선).
+    ③은 지형도 파일과 원본 평면도 안의 수치지형도 레이어에서 모음."""
+    import zipfile
+    from xml.sax.saxutils import escape
+    from railopt.dxf2kml import convert, kml_document, base_map_kml
+    folders, styles, bbox, crs = convert(out_plan, crs)
+    extra = ""
+    n_base = 0
+    bx, n_base = base_map_kml(list(terrain_dxfs) + [plan_f], crs)
+    try:
+        of, ost, _, _ = convert(plan_f, crs, exclude=TOPO_PATS)
+        styles.update(ost)
+        inner = "".join(f"<Folder><name>{escape(lay)}</name>{''.join(pm)}</Folder>" for lay, pm in of.items())
+        extra += f"<Folder><name>원본 평면도 ({escape(Path(plan_f).name)})</name>{inner}</Folder>"
+        n_orig = sum(len(v) for v in of.values())
+    except ValueError:
+        n_orig = 0
+    extra = bx + extra
+    folders = {f"산정 노선 — {k[4:] if k.startswith('대안1_') else k}": v for k, v in folders.items()}
+    kml = kml_document(name, folders, styles, bbox, extra, hidden=("*회랑*",))
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("doc.kml", kml)
+    log(f"  구글어스: 좌표계 {crs}, 수치지형도 {n_base:,}개 객체" + (" (지형도 파일·평면도 안의 지형도 레이어)" if n_base else
+        " — 평면도에 수치지형도 레이어가 없고 지형도 파일도 없어 넣지 못함 ([지형도(선택)] 탭에 수치지형도 DXF 를 넣으세요)")
+        + f", 원본 평면도 {n_orig:,}개 객체")
+
+
 def _resolve(p, base):
     p = Path(str(p))
     return p if p.is_absolute() else (base / p)
 
 
 def main(argv):
-    from run_alignment import _out, _resolve_crs, _log_crossings
+    from run_alignment import _out, _log_crossings
     t0 = time.time()
     if len(argv) >= 2 and all(a.lower().endswith(".dxf") for a in argv[:2]):
         plan_f, prof_f = Path(argv[0]).resolve(), Path(argv[1]).resolve()
@@ -372,9 +432,8 @@ def main(argv):
                 log("    " + rc["station_note"].split("\n")[0])
         else:
             log("  정거장: 찾지 못함 (시점·종점만으로 TPS) — [설계도면] 탭에 '역명, X, Y' 로 넣을 수 있습니다")
-    cfg["input"]["terrain_files"] = terrain or [str(plan_f)]
     cfg["control"]["start_level"] = cfg["control"]["end_level"] = "free"   # 계획고는 도면값 (시·종점 지반고 맞춤 검사 안 함)
-    _resolve_crs(cfg, dem)
+    resolve_crs_cost(cfg, xy, [plan_f, prof_f] + [Path(str(f)) for f in terrain], [t_[2] for t_ in ptexts])
     if not float(cfg["output"].get("start_station") or 0):
         cfg["output"]["start_station"] = s_start
 
@@ -440,10 +499,11 @@ def main(argv):
                        base=float(cfg["output"].get("start_station", 0.0)))
         outs += [p1, p2]
     if cfg["output"].get("google_earth", True) and cfg["output"].get("crs"):
-        from railopt.output_kml import write_kmz
+        from railopt.terrain import expand_files
         fk = _out(out_dir / "구글어스_설계노선.kmz")
         try:
-            write_kmz(fk, f_plan, ctrl, cfg, base_files=[])
+            tfiles = [f for f in expand_files(terrain, base) if f.suffix.lower() == ".dxf"] if terrain else []
+            write_cost_kmz(fk, f_plan, plan_f, tfiles, cfg["output"]["crs"], f"{plan_f.stem} 설계노선")
             outs.append(fk)
         except ValueError as e:
             log(f"[경고] 구글어스 파일을 만들지 못했습니다: {e}")
