@@ -19,27 +19,63 @@ COLS = ["#d62728", "#2ca02c", "#1f77b4", "#9467bd", "#17becf", "#ff7f0e"]
 SAT_ATTR = "위성사진: Esri, Maxar, Earthstar Geographics"
 
 
-def write_tps_png(path, r, title):
-    """운전곡선도: 거리-속도 (적색 실선 운행속도, 자색 점선 제한속도, 하단 역명)."""
-    tp = r.tps
-    fig, ax = plt.subplots(figsize=(13, 3.6))
-    x = tp.s / 1000
-    ax.plot(x, tp.vlim, ":", color="#cc33cc", lw=1.6, label="제한속도")
-    ax.plot(x, tp.v, "-", color="#e8221b", lw=2.0, label="운행속도")
-    top = max(200.0, math.ceil((tp.vlim.max() + 30) / 50) * 50)
+def _tps_axes(ax, tp, head=""):
+    """보고서 양식 운전곡선: 적색 제한속도, 청색 운행속도, 녹갈색 계획고(오른쪽 축), 위쪽에 역명."""
+    x = tp.s
+    ax.step(x, tp.vlim, where="mid", color="#ff2020", lw=1.3, label="제한속도")
+    ax.plot(x, tp.v, "-", color="#3a3ae0", lw=1.6, label="운행속도")
+    top = max(200.0, math.ceil((tp.vlim.max() + 20) / 20) * 20)
     ax.set_ylim(0, top)
     ax.set_xlim(x[0], x[-1])
-    ax.set_yticks(np.arange(0, top + 1, 50))
-    ax.set_xticks([sv / 1000 for _, sv in tp.stations])
-    ax.set_xticklabels([nm for nm, _ in tp.stations], fontsize=9)
+    ax.set_yticks(np.arange(0, top + 1, 20))
+    ax.tick_params(labelsize=7)
+    ax.set_ylabel("속도 (km/h)", fontsize=8)
+    ax.set_xlabel("거리 (m)", fontsize=8)
+    ax.grid(alpha=0.25)
     for _, sv in tp.stations:
-        ax.axvline(sv / 1000, color="#999", lw=0.6)
-    ax.grid(axis="y", alpha=0.3)
-    ax.set_ylabel("속도(km/h)")
-    t = tp.totals()
-    ax.set_title(f"{title}  —  {tp.train.name}  |  TPS {t['tps_min']:.2f}분, 영업운전 {t['op_min']:.2f}분, "
-                 f"표정속도 {t['op_speed']:.2f}km/h, 소비전력 {t['e_net']:,.1f}kWh", fontsize=10, loc="left")
-    ax.legend(loc="upper right", fontsize=8)
+        ax.axvline(sv, color="#888", lw=0.6)
+    sec = ax.secondary_xaxis("top")
+    sec.set_xticks([sv for _, sv in tp.stations])
+    sec.set_xticklabels([nm for nm, _ in tp.stations], fontsize=8)
+    lines = ax.get_lines()
+    if tp.z is not None:
+        az = ax.twinx()
+        az.plot(x, tp.z, "-", color="#9a9a3c", lw=1.2, label="계획고")
+        lo, hi = float(np.min(tp.z)), float(np.max(tp.z))
+        pad = max(5.0, (hi - lo) * 0.15)
+        az.set_ylim(lo - pad, hi + pad * 2.5)
+        az.set_ylabel("계획고 (EL.m)", fontsize=8)
+        az.tick_params(labelsize=7)
+        lines = lines + az.get_lines()
+    ax.legend(lines[:2] + lines[-1:] if tp.z is not None else lines[:2],
+              [l_.get_label() for l_ in (lines[:2] + lines[-1:] if tp.z is not None else lines[:2])],
+              loc="lower center", fontsize=7, ncol=3, framealpha=0.8)
+    if head:
+        ax.set_title(head, fontsize=9, loc="left", pad=16)
+
+
+def tps_direction_png(tp, head="", dpi=130):
+    """한 방향 운전곡선도 PNG (BytesIO) — 엑셀 표 아래에 붙임."""
+    fig, ax = plt.subplots(figsize=(11, 3.0))
+    _tps_axes(ax, tp, head)
+    fig.tight_layout()
+    buf = io.BytesIO()
+    fig.savefig(buf, dpi=dpi, format="png")
+    plt.close(fig)
+    buf.seek(0)
+    return buf
+
+
+def write_tps_png(path, r, title):
+    """운전곡선도: 정방향(시점→종점)·역방향(종점→시점) 두 단."""
+    tp = r.tps
+    dirs = [tp] + ([tp.rev] if getattr(tp, "rev", None) is not None else [])
+    fig, axs = plt.subplots(len(dirs), 1, figsize=(13, 3.4 * len(dirs)), squeeze=False)
+    for ax, d in zip(axs[:, 0], dirs):
+        t = d.totals()
+        _tps_axes(ax, d, f"{title}  {d.label}  —  {d.train.name}  |  TPS {t['tps_min']:.2f}분, "
+                         f"영업 {t['op_min']:.2f}분, 표정속도 {t['sched_speed']:.0f}km/h(정차 포함), "
+                         f"전력량 {t['e_net']:,.1f}kWh")
     fig.tight_layout()
     fig.savefig(path, dpi=140)
     plt.close(fig)

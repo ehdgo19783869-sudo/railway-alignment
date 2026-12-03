@@ -228,8 +228,8 @@ def verify_results(results, ctrl, crit, cm, cfg):
             if not np.isfinite(v) or v < 0:
                 ck.err(a, "C1", f"공사비 '{k}' 값 이상: {v}")
         # ---------------- TPS
-        tp = getattr(r, "tps", None)
-        if tp is not None:
+        tp0 = getattr(r, "tps", None)
+        for tp in ([tp0] + ([tp0.rev] if getattr(tp0, "rev", None) is not None else [])) if tp0 is not None else []:
             over = tp.v - (tp.vlim_train if tp.vlim_train is not None else tp.vlim)
             if over.max() > 0.1:
                 ck.err(a, "T1", f"운행속도가 제한속도를 {over.max():.1f}km/h 초과")

@@ -29,61 +29,79 @@ def _table(ws, r0, headers, rows, widths=None, fmts=None):
     return r0 + len(rows) + 1
 
 
-def write_tps_sheet(wb, n, r, png=None):
-    """샘플 양식: 구분 | 역간거리 | TPS 결과(시간·속도) | 에너지(입력·회생·계) | 영업운전(시간·속도) | 정차시분"""
-    tp = r.tps
-    ws = wb.create_sheet(f"대안{n}_TPS")
-    ws["A1"] = f"대안{n} {r.name} — 열차운행 시뮬레이션 (TPS)"
-    ws["A1"].font = Font(bold=True, size=13)
-    tr = tp.train
-    ws["A2"] = (f"차량: {tr.name}, 최고 {tr.vmax:.0f}km/h, 중량 {tr.mass_t:.0f}t, 출력 {tr.power_kW:,.0f}kW  /  "
-                f"영업운전 = TPS × (1+{tp.margin:g}%) 를 {tp.round_min:g}분 단위 올림")
-    if getattr(tp, "cond", ""):
-        ws["A3"] = "적용 조건 — " + tp.cond
-    h1, h2 = 4, 5
-    heads = [("구분", 1, 1), ("역간\n거리\n(km)", 2, 2), ("TPS 결과", 3, 4), ("에너지 (kWh)", 5, 7),
-             ("영업운전", 8, 9), ("정차\n시분", 10, 10)]
+def _tps_table(ws, row, tp, title):
+    """보고서 양식: 구분 | 역간거리(km) | TPS 결과(시간·속도) | 전력량(kWh) | 영업운전(보정·영업·속도) | 정차시분"""
+    ws.cell(row, 1, title).font = Font(bold=True, size=11)
+    h1, h2 = row + 1, row + 2
+    heads = [("구분", 1, 1), ("역간\n거리\n(km)", 2, 2), ("TPS 결과", 3, 4), ("전력량\n(kWh)", 5, 5),
+             ("영업운전", 6, 8), ("정차\n시분", 9, 9)]
     for txt, a, b in heads:
         ws.cell(h1, a, txt)
         if a == b:
             ws.merge_cells(start_row=h1, start_column=a, end_row=h2, end_column=b)
         else:
             ws.merge_cells(start_row=h1, start_column=a, end_row=h1, end_column=b)
-    for j, txt in zip(range(3, 10), ["시간\n(분)", "속도\n(km/h)", "입력", "회생", "계", "시간\n(분)", "속도\n(km/h)"]):
+    for j, txt in zip((3, 4, 6, 7, 8), ["시간\n(분)", "속도\n(km/h)", "보정\n(분)", "영업\n(분)", "속도\n(km/h)"]):
         ws.cell(h2, j, txt)
     for rr in (h1, h2):
-        for j in range(1, 11):
+        for j in range(1, 10):
             c = ws.cell(rr, j)
             c.fill, c.font, c.border, c.alignment = HEAD, Font(bold=True), BOX, CENTER
-    fm = [None, "0.000", "0.00", "0.00", "0.00", "0.00", "0.00", "0.00", "0.00", "0.0"]
+    ws.row_dimensions[h2].height = 32
+    fm = [None, "0.000", "0.00", "0", "0.00", "0.00", "0.00", "0", "0.0"]
+    m = 1 + tp.margin / 100.0
     row = h2 + 1
     for sg in tp.segments:
-        vals = [f"{sg.frm} - {sg.to}", sg.dist / 1000, sg.tps_min, sg.tps_speed, sg.e_in, sg.e_regen, sg.e_net,
-                sg.op_min, sg.op_speed, sg.dwell_min or None]
+        vals = [f"{sg.frm} - {sg.to}", sg.dist / 1000, sg.tps_min, sg.tps_speed, sg.e_net,
+                sg.tps_min * m, sg.op_min, sg.op_speed, sg.dwell_min or None]
         for j, v in enumerate(vals, 1):
             c = ws.cell(row, j, v)
             c.border, c.number_format = BOX, fm[j - 1] or "General"
             c.alignment = Alignment(horizontal="center")
         row += 1
     t = tp.totals()
-    vals = ["표정시간/표정속도", t["dist"] / 1000, t["tps_min"], t["tps_speed"], t["e_in"], t["e_regen"], t["e_net"],
-            t["op_min"], t["op_speed"], t["dwell_min"]]
+    tot_min = t["op_min"] + t["dwell_min"]
+    vals = ["표정시간/표정속도", t["dist"] / 1000, t["tps_min"], t["tps_speed"], t["e_net"],
+            t["tps_min"] * m, t["op_min"], t["op_speed"], t["dwell_min"]]
     for j, v in enumerate(vals, 1):
         c = ws.cell(row, j, v)
         c.border, c.number_format, c.font = BOX, fm[j - 1] or "General", Font(bold=True)
         c.fill, c.alignment = BEST, Alignment(horizontal="center")
-    ws.cell(row + 1, 1, f"※ 정차시분 포함 표정속도: {t['sched_speed']:.2f}km/h "
-                        f"(총 {t['op_min'] + t['dwell_min']:.2f}분)")
-    for k, note in enumerate(tp.notes, 2):
-        ws.cell(row + k, 1, "※ " + note).font = Font(color="C00000")
-    for j, w in enumerate([22, 9, 9, 10, 10, 10, 10, 9, 10, 8], 1):
+    ws.cell(row + 1, 1, f"※ 표정시간 {tot_min:.2f}분 (영업운전 {t['op_min']:.2f}분 + 정차 {t['dwell_min']:.2f}분), "
+                        f"표정속도 {t['sched_speed']:.1f}km/h = 역간거리 합 ÷ 표정시간.  "
+                        f"정차 제외 영업운전 속도 {t['op_speed']:.1f}km/h").font = Font(size=9, color="555555")
+    row += 2
+    for note in tp.notes:
+        ws.cell(row, 1, "※ " + note).font = Font(color="C00000")
+        row += 1
+    return row
+
+
+def write_tps_sheet(wb, n, r, png=None):
+    """보고서 양식으로 방향별(시점→종점, 종점→시점) 역간 TPS 표와 그 아래 운전곡선도."""
+    from openpyxl.drawing.image import Image as XLImage
+    from .preview import tps_direction_png
+    tp = r.tps
+    ws = wb.create_sheet(f"대안{n}_TPS")
+    ws["A1"] = f"대안{n} {r.name} — 열차운행 시뮬레이션 (TPS)"
+    ws["A1"].font = Font(bold=True, size=13)
+    tr = tp.train
+    ws["A2"] = (f"차량: {tr.name}, 최고 {tr.vmax:.0f}km/h, 중량 {tr.mass_t:.0f}t, 출력 {tr.power_kW:,.0f}kW  /  "
+                f"보정 = TPS × (1+{tp.margin:g}%), 영업 = 보정을 {tp.round_min:g}분 단위 올림  /  "
+                f"전력량 = 역행 소비 − 회생 (보조전원 포함)")
+    if getattr(tp, "cond", ""):
+        ws["A3"] = "적용 조건 — " + tp.cond
+    row = 5
+    dirs = [tp] + ([tp.rev] if getattr(tp, "rev", None) is not None else [])
+    for k, d in enumerate(dirs):
+        lab = d.label or ("정방향" if k == 0 else "역방향")
+        row = _tps_table(ws, row, d, f"{'①②'[k] if k < 2 else ''} {lab}  ({'시점 → 종점' if k == 0 else '종점 → 시점'})")
+        img = XLImage(tps_direction_png(d))
+        img.width, img.height = img.width * 0.62, img.height * 0.62
+        ws.add_image(img, f"A{row}")
+        row += int(img.height / 20) + 3
+    for j, w in enumerate([24, 9, 9, 9, 11, 9, 9, 9, 8], 1):
         ws.column_dimensions[ws.cell(1, j).column_letter].width = w
-    ws.row_dimensions[h2].height = 32
-    if png:
-        from openpyxl.drawing.image import Image as XLImage
-        img = XLImage(str(png))
-        img.width, img.height = img.width * 0.55, img.height * 0.55
-        ws.add_image(img, f"A{row + len(tp.notes) + 3}")
 
 
 def write_check_sheet(wb, ck):
