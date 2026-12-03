@@ -184,7 +184,7 @@ DEFAULTS = {
             "jerk_max": 0.8,
             "traction_curve": '',
             "brake_curve": '',
-            "downgrade_limits": '5:150, 12.5:130, 15:110, 20:95, 30:85',
+            "downgrade_limits": '',          # 기본 끔 (동남권 예타 TPS 결과와 같게). 적용: '5:150, 12.5:130, 15:110, 20:95, 30:85'
         },
     },
     "output": {
